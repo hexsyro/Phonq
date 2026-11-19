@@ -36,8 +36,8 @@ export default function PricingPage() {
         <div className="mx-auto max-w-lg">
           <Card className="relative overflow-hidden border-primary/30 p-8">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary/40 via-primary to-primary/40" />
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-primary">
-              <Heart className="size-4" />
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary-soft-foreground">
+              <Heart className="size-3.5" />
               For everyone
             </div>
             <div className="mt-4 flex items-baseline gap-2">

@@ -7,6 +7,7 @@ import Image from "next/image";
 import { Music2, Pause, Play } from "lucide-react";
 
 import { YouTubeEngine, type YouTubeEngineHandle, type YouTubeEngineState } from "@/components/player/youtube-engine";
+import { proxiedDirectAudioUrl } from "@/lib/audio-stream";
 import { formatDuration } from "@/lib/utils";
 import type { Track } from "@/lib/jamendo";
 
@@ -142,14 +143,44 @@ export function EmbedPlayer({ track }: { track: Track }) {
             onCanPlay={() => setLoading(false)}
             onLoadedMetadata={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
             onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            src={track.audioUrl || undefined}
+            src={proxiedDirectAudioUrl(track.audioUrl) || undefined}
           />
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-border px-4 py-2">
-        <p className="text-[10px] text-muted-foreground">Streaming on Phonq{isYouTube ? " · YouTube" : ""}</p>
-        {loading && <p className="text-[10px] text-primary">Buffering…</p>}
+      <div className="space-y-1 border-t border-border px-4 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[10px] text-muted-foreground">Streaming on Phonq{isYouTube ? " · YouTube" : ""}</p>
+          {loading && <p className="text-[10px] text-primary">Buffering…</p>}
+        </div>
+        {track.licenseName || track.licenseUrl || track.sourceUrl ? (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+            {track.licenseName ? (
+              track.licenseUrl ? (
+                <a
+                  href={track.licenseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline decoration-border-strong underline-offset-2 hover:text-foreground"
+                >
+                  {track.licenseName}
+                </a>
+              ) : (
+                <span>{track.licenseName}</span>
+              )
+            ) : null}
+            {track.sourceUrl ? (
+              <a
+                href={track.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-border-strong underline-offset-2 hover:text-foreground"
+              >
+                Source &amp; attribution
+              </a>
+            ) : null}
+          </p>
+        ) : null}
       </div>
     </div>
   );

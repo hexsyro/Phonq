@@ -40,15 +40,15 @@ export function TrackStrip({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             {Icon ? (
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-soft-foreground">
                 <Icon className="size-3.5" aria-hidden="true" />
               </span>
             ) : null}
-            {eyebrow ? (
-              <p className="text-xs font-semibold uppercase tracking-widest text-primary/80">{eyebrow}</p>
-            ) : null}
+            <h2 className="font-display text-xl font-bold tracking-tight sm:text-2xl">
+              {title}
+              {eyebrow ? <span className="sr-only"> — {eyebrow}</span> : null}
+            </h2>
           </div>
-          <h2 className="mt-1.5 font-display text-xl font-bold tracking-tight sm:text-2xl">{title}</h2>
           {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
         </div>
         {seeAllHref ? (

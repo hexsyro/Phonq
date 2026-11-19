@@ -113,7 +113,20 @@ export default async function TrackPage({ params }: TrackPageProps) {
                   <Radio className="size-4" /> {formatNumber(track.listensTotal)} streams
                 </span>
               ) : null}
-              {track.licenseName ? <span>{track.licenseName}</span> : null}
+              {track.licenseName ? (
+                track.licenseUrl ? (
+                  <a href={track.licenseUrl} target="_blank" rel="noreferrer" className="underline decoration-border-strong underline-offset-4 hover:text-foreground">
+                    {track.licenseName}
+                  </a>
+                ) : (
+                  <span>{track.licenseName}</span>
+                )
+              ) : null}
+              {track.sourceUrl ? (
+                <a href={track.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-border-strong underline-offset-4 hover:text-foreground">
+                  Source &amp; attribution
+                </a>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

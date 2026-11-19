@@ -26,6 +26,11 @@ const navigation = [
   { href: "/app/playlists", label: "Playlists", icon: ListMusic },
 ];
 
+const navGroups = [
+  { label: "Discover", items: navigation.slice(0, 6) },
+  { label: "Your library", items: navigation.slice(6) },
+];
+
 export function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -74,39 +79,54 @@ export function AppSidebar() {
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-border bg-background md:w-60">
-        <div className="flex h-16 items-center justify-center md:justify-start md:px-5">
+      <aside className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-border bg-background pb-[var(--player-offset)] md:w-60">
+        <div className="flex h-16 items-center justify-center border-b border-border/60 md:justify-start md:px-5">
           <Logo showWordmark={false} className="md:hidden" />
           <Logo className="hidden md:flex" />
         </div>
 
-        <nav className="mt-2 flex-1 space-y-1 px-2 md:px-3">
-          {navigation.map((item) => {
-            const active =
-              pathname === item.href || (item.href !== "/app/home" && pathname.startsWith(item.href));
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
+        <nav aria-label="Main navigation" className="mt-2 flex-1 space-y-1 overflow-y-auto px-2 pb-4 md:px-3">
+          {navGroups.map((group, groupIndex) => (
+            <div key={group.label} className="space-y-1">
+              <h2
                 className={cn(
-                  "relative flex items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 md:justify-start",
-                  active
-                    ? "bg-primary/10 text-primary shadow-[inset_2px_0_0_var(--color-primary)]"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  "sr-only text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground md:not-sr-only md:px-3 md:pb-1",
+                  groupIndex === 0 ? "md:pt-2" : "md:pt-5",
                 )}
               >
-                {active ? <span className="absolute inset-y-1 left-1 w-1 rounded-full bg-primary/80" /> : null}
-                <item.icon className="size-5 shrink-0" />
-                <span className="hidden md:inline">{item.label}</span>
-              </Link>
-            );
-          })}
+                {group.label}
+              </h2>
+              {group.items.map((item) => {
+                const active =
+                  pathname === item.href || (item.href !== "/app/home" && pathname.startsWith(item.href));
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    title={item.label}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "relative flex items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors md:justify-start",
+                      active
+                        ? "bg-primary-soft text-primary-soft-foreground"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    <item.icon className="size-5 shrink-0" />
+                    <span className="hidden md:inline">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="space-y-1 border-t border-border p-2 md:p-3">
+        <div className="space-y-1 border-t border-border bg-surface/40 p-2 md:p-3">
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
+            aria-label="New playlist"
+            title="New playlist"
             className="flex w-full items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:justify-start"
           >
             <Plus className="size-5 shrink-0" />
@@ -114,10 +134,12 @@ export function AppSidebar() {
           </button>
           <Link
             href="/app/settings"
+            title="Settings"
+            aria-current={pathname === "/app/settings" ? "page" : undefined}
             className={cn(
-              "flex items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors md:justify-start",
+              "relative flex items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors md:justify-start",
               pathname === "/app/settings"
-                ? "bg-primary/10 text-primary"
+                ? "bg-primary-soft text-primary-soft-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
@@ -152,6 +174,7 @@ export function AppSidebar() {
             placeholder="e.g. Midnight drive"
             autoFocus
             maxLength={60}
+            aria-label="Playlist name"
           />
 
           {showSmartDefaults && (
@@ -163,7 +186,7 @@ export function AppSidebar() {
                     key={suggestion}
                     type="button"
                     onClick={() => handleSelectDefault(suggestion)}
-                    className="text-left text-xs rounded-md border border-input/50 px-2.5 py-1.5 transition-all hover:border-primary/40 hover:bg-muted/50"
+                    className="rounded-lg border border-input px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted hover:text-foreground"
                   >
                     {suggestion}
                   </button>
@@ -172,11 +195,7 @@ export function AppSidebar() {
             </div>
           )}
 
-          <Button
-            type="submit"
-            disabled={busy || !name.trim()}
-            className="w-full"
-          >
+          <Button type="submit" disabled={busy || !name.trim()} className="w-full">
             {busy ? <><span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> Creating…</> : "Create playlist"}
           </Button>
         </form>

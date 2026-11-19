@@ -49,6 +49,7 @@ export function Timeline({ groups, onTrackPlay }: TimelineProps) {
                       <Music2 className="size-5 text-muted-foreground" />
                     )}
                     <button
+                      type="button"
                       onClick={() => {
                         if (isCurrent) {
                           togglePlay();
@@ -57,8 +58,8 @@ export function Timeline({ groups, onTrackPlay }: TimelineProps) {
                         playTrack(item.track, group.items.map((i) => i.track));
                         onTrackPlay?.(item.track);
                       }}
-                      className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100"
-                      aria-label={isNowPlaying ? "Pause" : "Play"}
+                      className="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                      aria-label={isNowPlaying ? `Pause ${item.track.name}` : `Play ${item.track.name}`}
                     >
                       {isNowPlaying ? (
                         <Pause className="size-4 fill-white text-white" />

@@ -25,6 +25,11 @@ const mocks = vi.hoisted(() => ({
     fetchQueryVideos: vi.fn().mockResolvedValue([]),
     resolveSongVideo: vi.fn().mockResolvedValue(null),
   },
+  ccmixter: {
+    fetchCcMixterTracks: vi.fn().mockResolvedValue([]),
+    fetchCcMixterTrackById: vi.fn().mockResolvedValue(null),
+    fetchCcMixterTracksByIds: vi.fn().mockResolvedValue([]),
+  },
   prisma: {
     catalogStatus: {
       upsert: vi.fn().mockResolvedValue(undefined),
@@ -59,11 +64,23 @@ vi.mock("@/lib/youtube", () => ({
   ...mocks.youtube,
   __esModule: true,
 }));
+vi.mock("@/lib/ccmixter", () => ({
+  ...mocks.ccmixter,
+  __esModule: true,
+}));
 
 import * as jamendo from "@/lib/jamendo";
 import * as youtube from "@/lib/youtube";
 import type { Track, Artist, Album } from "@/lib/jamendo";
 import { fetchTracksByIds, fetchTrack, fetchFreshDrops, fetchRadios, fetchSubgenreTracks, fetchTracks, fetchTrendingPhonk, getCatalogStatus, searchTracks, fetchArtist, fetchArtistTracks, fetchSimilarArtists, fetchAlbum, fetchAlbumTracks, groupTracksByAlbum, fetchBrowseArtists, fetchBrowseAlbums, aggregateArtistsFromTracks, aggregateAlbumsFromTracks } from "@/lib/catalog";
+
+// Optional provider defaults: every describe starts with ccMixter unavailable
+// so existing Jamendo/YouTube tests only change when a test opts in.
+beforeEach(() => {
+  mocks.ccmixter.fetchCcMixterTracks.mockResolvedValue([]);
+  mocks.ccmixter.fetchCcMixterTrackById.mockResolvedValue(null);
+  mocks.ccmixter.fetchCcMixterTracksByIds.mockResolvedValue([]);
+});
 
 const liveTracks = [
   {
@@ -324,6 +341,194 @@ describe("YouTube id resolution", () => {
     mocks.youtube.fetchVideosByIds.mockResolvedValue([]);
     const track = await fetchTrack("yt:missing123");
     expect(track).toBeNull();
+  });
+});
+
+describe("ccMixter fallback", () => {
+  const ccTrack: Track = {
+    ...liveTracks[0],
+    id: "ccm:69116",
+    name: "Shadows in the Noise",
+    artistId: "ccm-artist:SkyeJordan",
+    artistName: "Skye Jordan",
+    albumId: "",
+    albumName: "",
+    audioUrl: "https://ccmixter.org/content/SkyeJordan/SkyeJordan_-_Shadows_in_the_Noise.mp3",
+    downloadUrl: "https://ccmixter.org/content/SkyeJordan/SkyeJordan_-_Shadows_in_the_Noise.mp3",
+    licenseName: "Attribution (4.0) · Skye Jordan via ccMixter",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+    sourceUrl: "https://ccmixter.org/files/SkyeJordan/69116",
+    source: "ccmixter",
+    subgenre: "brazilian",
+  };
+
+  const ytVideo = {
+    videoId: "v1",
+    title: "Drift Clip",
+    artistName: "Clip Artist",
+    duration: 120,
+    thumbnail: "https://i.ytimg.com/vi/v1/mqdefault.jpg",
+    channelId: "c1",
+    channelTitle: "Clip Artist",
+    embeddable: true,
+    subgenre: "brazilian",
+    source: "search",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.catalogStatus.findUnique.mockResolvedValue(null);
+    mocks.prisma.cachedTrack.findMany.mockResolvedValue([]);
+    mocks.youtube.fetchVideosByIds.mockResolvedValue([]);
+    mocks.youtube.fetchCachedGeneralVideos.mockResolvedValue([]);
+    mocks.youtube.fetchCachedSubgenreVideos.mockResolvedValue([]);
+    mocks.youtube.fetchGenreVideos.mockResolvedValue([]);
+    mocks.youtube.fetchQueryVideos.mockResolvedValue([]);
+  });
+
+  it("resolves ccm: ids directly without calling Jamendo", async () => {
+    mocks.ccmixter.fetchCcMixterTrackById.mockResolvedValue(ccTrack);
+
+    const track = await fetchTrack("ccm:69116");
+
+    expect(track).toEqual(ccTrack);
+    expect(mocks.ccmixter.fetchCcMixterTrackById).toHaveBeenCalledWith("ccm:69116");
+    expect(jamendo.fetchTracks).not.toHaveBeenCalled();
+  });
+
+  it("resolves percent-encoded provider ids from App Router params", async () => {
+    mocks.ccmixter.fetchCcMixterTrackById.mockResolvedValue(ccTrack);
+
+    // Next.js can hand a dynamic segment to the page component as `ccm%3A69116`.
+    const track = await fetchTrack("ccm%3A69116");
+
+    expect(track).toEqual(ccTrack);
+    expect(mocks.ccmixter.fetchCcMixterTrackById).toHaveBeenCalledWith("ccm:69116");
+    expect(jamendo.fetchTracks).not.toHaveBeenCalled();
+  });
+
+  it("resolves mixed provider ids while preserving the requested order", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([liveTracks[0]]);
+    mocks.youtube.fetchVideosByIds.mockResolvedValue([ytVideo]);
+    mocks.ccmixter.fetchCcMixterTracksByIds.mockResolvedValue([ccTrack]);
+
+    const tracks = await fetchTracksByIds(["ccm:69116", "100", "yt:v1"]);
+
+    expect(jamendo.fetchTracks).toHaveBeenCalledWith({ ids: ["100"], limit: 1 });
+    expect(mocks.ccmixter.fetchCcMixterTracksByIds).toHaveBeenCalledWith(["ccm:69116"]);
+    expect(tracks.map((t) => t.id)).toEqual(["ccm:69116", "100", "yt:v1"]);
+  });
+
+  it("preserves provider metadata when writing and reading the track cache", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([ccTrack]);
+
+    await fetchTracks({ ids: [ccTrack.id], limit: 1 });
+
+    expect(mocks.prisma.cachedTrack.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ id: ccTrack.id, source: "ccmixter" }),
+      }),
+    );
+
+    mocks.prisma.catalogStatus.findUnique.mockResolvedValue({ lastSuccess: new Date() });
+    mocks.prisma.cachedTrack.findMany.mockResolvedValue([
+      {
+        id: ccTrack.id,
+        name: ccTrack.name,
+        duration: ccTrack.duration,
+        artistId: ccTrack.artistId,
+        artistName: ccTrack.artistName,
+        albumId: ccTrack.albumId,
+        albumName: ccTrack.albumName,
+        audioUrl: ccTrack.audioUrl,
+        downloadUrl: ccTrack.downloadUrl,
+        image: ccTrack.image,
+        imageSmall: ccTrack.imageSmall,
+        licenseName: ccTrack.licenseName,
+        licenseUrl: ccTrack.licenseUrl,
+        sourceUrl: ccTrack.sourceUrl,
+        genre: ccTrack.genre,
+        bpm: ccTrack.bpm,
+        speed: ccTrack.speed,
+        vocalInstrumental: ccTrack.vocalInstrumental,
+        tags: ccTrack.tags.join(" "),
+        popularityWeek: ccTrack.popularityWeek,
+        popularityTotal: ccTrack.popularityTotal,
+        listensTotal: ccTrack.listensTotal,
+        downloadsTotal: ccTrack.downloadsTotal,
+        releaseDate: ccTrack.releaseDate,
+        audioDownloadAllowed: ccTrack.audioDownloadAllowed,
+        source: "ccmixter",
+        videoId: null,
+      },
+    ]);
+
+    const [cached] = await fetchTracks({ limit: 1 });
+    expect(cached).toMatchObject({
+      id: "ccm:69116",
+      source: "ccmixter",
+      licenseUrl: ccTrack.licenseUrl,
+      sourceUrl: ccTrack.sourceUrl,
+    });
+  });
+
+  it("fills a short catalog page from ccMixter after YouTube is exhausted", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+    mocks.ccmixter.fetchCcMixterTracks.mockResolvedValue([ccTrack]);
+
+    const tracks = await fetchTracks({ limit: 3 });
+
+    expect(mocks.ccmixter.fetchCcMixterTracks).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 3 }),
+    );
+    expect(tracks.map((t) => t.id)).toContain("ccm:69116");
+  });
+
+  it("tops up search results from ccMixter for an explicit query", async () => {
+    vi.mocked(jamendo.searchTracks).mockResolvedValue([]);
+    mocks.ccmixter.fetchCcMixterTracks.mockResolvedValue([ccTrack]);
+
+    const tracks = await searchTracks("shadows", 3);
+
+    expect(mocks.ccmixter.fetchCcMixterTracks).toHaveBeenCalledWith(
+      expect.objectContaining({ search: "shadows", limit: 3 }),
+    );
+    expect(tracks.map((t) => t.id)).toContain("ccm:69116");
+  });
+
+  it("swallows ccMixter failures instead of degrading the catalog", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+    mocks.ccmixter.fetchCcMixterTracks.mockRejectedValue(new Error("ccMixter unavailable"));
+
+    await expect(fetchSubgenreTracks("brazilian", 3)).resolves.toEqual([]);
+    expect(mocks.prisma.catalogStatus.upsert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ provider: "degraded" }) }),
+    );
+  });
+
+  it("never substitutes an unrelated track for an explicit id request", async () => {
+    vi.mocked(jamendo.fetchTracks).mockRejectedValue(new Error("Jamendo unavailable"));
+    mocks.ccmixter.fetchCcMixterTracks.mockResolvedValue([ccTrack]);
+
+    const tracks = await fetchTracks({ ids: ["missing-jamendo-id"], limit: 1 });
+
+    // Favorites/history/playlists must not show a track the user never saved.
+    expect(tracks).toEqual([]);
+  });
+
+  it("returns null instead of throwing when a direct ccMixter id lookup fails", async () => {
+    mocks.ccmixter.fetchCcMixterTrackById.mockRejectedValue(new Error("ccMixter unavailable"));
+
+    await expect(fetchTrack("ccm:69116")).resolves.toBeNull();
+  });
+
+  it("isolates ccMixter lookup failures from other providers in a library fetch", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([liveTracks[0]]);
+    mocks.ccmixter.fetchCcMixterTracksByIds.mockRejectedValue(new Error("ccMixter unavailable"));
+
+    const tracks = await fetchTracksByIds(["100", "ccm:69116"]);
+
+    expect(tracks.map((t) => t.id)).toEqual(["100"]);
   });
 });
 

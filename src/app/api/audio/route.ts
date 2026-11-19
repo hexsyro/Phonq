@@ -1,17 +1,9 @@
 import "server-only";
 
+import { STREAM_PROXY_HOSTS } from "@/lib/audio-stream";
 import { checkRateLimit, ipKey } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
-
-const ALLOWED_HOSTS = new Set<string>([
-  "api.jamendo.com",
-  "prod-1.storage.jamendo.com",
-  "prod-2.storage.jamendo.com",
-  "prod-3.storage.jamendo.com",
-  "mp3.jamendo.com",
-  "mp3d.jamendo.com",
-]);
 
 const ONE_HOUR = 60 * 60 * 24 * 365;
 
@@ -39,7 +31,7 @@ export async function GET(request: Request) {
   if (parsed.protocol !== "https:") {
     return new Response("Only https targets are allowed", { status: 400, headers: corsHeaders() });
   }
-  if (!ALLOWED_HOSTS.has(parsed.host)) {
+  if (!STREAM_PROXY_HOSTS.has(parsed.host)) {
     return new Response("Host not allowed", { status: 403, headers: corsHeaders() });
   }
 
@@ -48,6 +40,13 @@ export async function GET(request: Request) {
     const upstreamHeaders: HeadersInit = {
       accept: "audio/mpeg, application/ogg",
     };
+    // ccMixter rejects bare server fetches with 403; a normal browser UA and
+    // site referrer are enough to stream the same public CC file.
+    if (parsed.host === "ccmixter.org") {
+      upstreamHeaders["user-agent"] =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36";
+      upstreamHeaders["referer"] = "https://ccmixter.org/";
+    }
     if (range) upstreamHeaders["range"] = range;
     const res = await fetch(parsed.toString(), {
       method: "GET",

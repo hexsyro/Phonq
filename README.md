@@ -50,7 +50,7 @@ The gallery below is filled with real captures from the App. Drop your own
 | Styling   | Tailwind CSS 4 (OKLCH phonk-purple theme)                         |
 | Auth      | Auth.js v5 (NextAuth) + Google OAuth 2.0 + email magic links       |
 | Database  | [Neon](https://neon.tech) PostgreSQL via Prisma 7 (driver adapter)|
-| Music     | [Jamendo API](https://developer.jamendo.com) — CC-licensed tracks, cached in Postgres with a static fallback snapshot |
+| Music     | [Jamendo API](https://developer.jamendo.com) (primary) + ccMixter (keyless CC fallback) — cached in Postgres with a static fallback snapshot |
 | Deploy    | Vercel (serverless, ready) + Docker for self-hosting               |
 | Testing   | Vitest (unit + API route tests)                                    |
 
@@ -115,6 +115,11 @@ npm run dev          # → http://localhost:3000
 > Brazilian funk — with tracks played through the YouTube IFrame Player API. Searches are
 > cached in Postgres (`youtube_video_mappings`), so the 100 searches/day free budget lasts
 > indefinitely once the catalog is seeded. See [.env.example](.env.example).
+>
+> **ccMixter (built in, no key)**: when a feed is still short, Phonq adds ccMixter uploads
+> that publish a verifiable Creative Commons license URL and a direct MP3 stream. Each
+> track links its license and uploader attribution, and ccMixter outages never affect the
+> Jamendo catalog health status.
 
 ## Scripts
 
@@ -162,8 +167,8 @@ Or manually:
 
 Phonq runs on free tiers and stays free forever:
 
-- **Music** — the Jamendo API is free for non-commercial use; tracks are streamed straight
-  from their CDN (never through our servers).
+- **Music** — the Jamendo API is free for non-commercial use; direct streams from Jamendo
+  and ccMixter are range-forwarded through a same-origin proxy so playback works with CORS.
 - **Database** — Neon's free tier easily covers the catalog cache and user library.
 - **Hosting** — Vercel's free tier (or your own Docker/Postgres box).
 - **We never sell ads or data.** If you want to keep the lights on and the features coming,
@@ -190,7 +195,8 @@ Questions and ideas are welcome on
 ## License
 
 MIT — see [LICENSE](LICENSE). Music is licensed by its artists under Creative Commons via
-[Jamendo](https://www.jamendo.com); Phonq does not own the catalog.
+[Jamendo](https://www.jamendo.com) and [ccMixter](https://ccmixter.org); Phonq does not own
+the catalog.
 
 ---
 

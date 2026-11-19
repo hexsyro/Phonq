@@ -25,25 +25,47 @@ export function MarketingNav() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur-lg">
+    <header
+      className="sticky top-0 z-40 border-b border-border bg-background"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && mobileOpen) {
+          setMobileOpen(false);
+        }
+      }}
+    >
       <div className="mx-auto flex h-16 max-w-screen-2xl items-center justify-between gap-4 px-4 sm:px-6">
         <Logo />
 
         <nav className="hidden items-center gap-1 lg:flex">
           {marketingNav.map((group) => (
-            <div key={group.label} className="relative">
+            <div
+              key={group.label}
+              className="relative"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setOpenGroup(null);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setOpenGroup(null);
+                }
+              }}
+            >
               <button
                 type="button"
                 onMouseEnter={() => setOpenGroup(group.label)}
-                onClick={() => setOpenGroup(openGroup === group.label ? null : group.label)}
-                className="flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => setOpenGroup((current) => (current === group.label ? null : group.label))}
+                aria-haspopup="true"
+                aria-expanded={openGroup === group.label}
+                className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground"
               >
                 {group.label}
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className={cn("size-3.5 transition-transform", openGroup === group.label && "rotate-180")} />
               </button>
               {openGroup === group.label && (
                 <div
-                  className="absolute left-0 top-full z-50 min-w-56 rounded-lg border border-border bg-popover p-1.5 shadow-xl animate-fade-up"
+                  className="absolute left-0 top-full z-50 min-w-60 rounded-xl border border-border-strong bg-popover p-1.5 shadow-xl animate-fade-up"
                   onMouseLeave={() => setOpenGroup(null)}
                 >
                   {group.items.map((item) => (
@@ -82,8 +104,10 @@ export function MarketingNav() {
           <button
             type="button"
             onClick={() => setMobileOpen((o) => !o)}
-            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
+            className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
             aria-label="Toggle menu"
+            aria-expanded={mobileOpen}
+            aria-controls="marketing-mobile-nav"
           >
             {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
@@ -91,10 +115,10 @@ export function MarketingNav() {
       </div>
 
       {mobileOpen && (
-        <div className="animate-slide-down border-t border-border bg-background px-4 py-4 lg:hidden">
+        <div id="marketing-mobile-nav" className="animate-slide-down border-t border-border bg-background px-4 py-4 lg:hidden">
           {marketingNav.map((group) => (
-            <div key={group.label} className="mb-3">
-              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{group.label}</p>
+            <div key={group.label} className="mb-4">
+              <p className="mb-2 text-xs font-semibold text-muted-foreground">{group.label}</p>
               <div className="grid grid-cols-2 gap-1">
                 {group.items.map((item) => (
                   <Link

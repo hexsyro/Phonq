@@ -23,25 +23,46 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
+/** Library reads are presentation-only on home. A DB outage should not take
+ * down the whole app shell; degrade to an empty library and let the discovery
+ * sections continue to render. */
+async function safeTrackIds(
+  query: Promise<{ trackId: string }[]>,
+  label: string,
+): Promise<{ trackId: string }[]> {
+  try {
+    return await query;
+  } catch (error) {
+    console.error(`[home] ${label} unavailable`, error);
+    return [];
+  }
+}
+
 export default async function AppHomePage() {
   const session = await auth();
   const userId = session?.user?.id;
 
   const [listenRows, favoriteRows] = await Promise.all([
     userId
-      ? prisma.listen.findMany({
-          where: { userId },
-          orderBy: { listenedAt: "desc" },
-          take: 100,
-          select: { trackId: true },
-        })
+      ? safeTrackIds(
+          prisma.listen.findMany({
+            where: { userId },
+            orderBy: { listenedAt: "desc" },
+            take: 100,
+            select: { trackId: true },
+          }),
+          "listening history",
+        )
       : Promise.resolve<{ trackId: string }[]>([]),
     userId
-      ? prisma.favorite.findMany({
-          where: { userId },
-          orderBy: { createdAt: "desc" },
-          select: { trackId: true },
-        })
+      ? safeTrackIds(
+          prisma.favorite.findMany({
+            where: { userId },
+            orderBy: { createdAt: "desc" },
+            select: { trackId: true },
+          }),
+          "favorites",
+        )
       : Promise.resolve<{ trackId: string }[]>([]),
   ]);
 
@@ -54,16 +75,18 @@ export default async function AppHomePage() {
   return (
     <div className="space-y-14 px-4 py-8 sm:px-6 lg:px-8">
       <header className="animate-fade-up space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary/80">
-          {isNewUser ? "New here?" : "Welcome back"}
-        </p>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-          {isNewUser ? "Start your phonk journey" : "Good to see you"}
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+            {isNewUser ? "Start your phonk journey" : "Good to see you"}
+          </h1>
+          <span className="rounded-full border border-primary/20 bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary-soft-foreground">
+            {isNewUser ? "New here?" : "Welcome back"}
+          </span>
+        </div>
         <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
           {isNewUser
             ? "Every track here is classified into a phonk subgenre — and nothing else. Hover a card and press play to start a queue; we learn your taste from there."
-            : "Your listening history powers the picks below — from your top vibes to what&apos;s hot right now."}
+            : "Your listening history powers the picks below — from your top vibes to what's hot right now."}
         </p>
       </header>
 
@@ -101,9 +124,8 @@ export default async function AppHomePage() {
               fallback={
                 <TrackStrip
                   icon={subgenre.icon}
-                  eyebrow={subgenre.group}
                   title={subgenre.name}
-                  description={subgenre.aka}
+                  description={subgenre.aka ? `${subgenre.group} · ${subgenre.aka}` : subgenre.group}
                   tracks={[]}
                   loading
                 />

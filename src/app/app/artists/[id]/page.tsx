@@ -61,8 +61,9 @@ export default async function ArtistPage({ params }: ArtistPageProps) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary/80">Artist</p>
-          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">{artist.name}</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            <span className="sr-only">Artist: </span>{artist.name}
+          </h1>
 
           <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
             {artist.location ? (

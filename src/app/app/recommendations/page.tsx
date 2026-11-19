@@ -68,10 +68,12 @@ export default async function RecommendationsPage() {
   return (
     <div className="px-4 py-8 sm:px-6 lg:px-8">
       <header className="mb-10 space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary/80">For you</p>
-        <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
-          {isNewUser ? "Start building your feed" : "Your recommendations"}
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            {isNewUser ? "Start building your feed" : "Your recommendations"}
+          </h1>
+          <span className="rounded-full border border-primary/20 bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary-soft-foreground">For you</span>
+        </div>
         <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
           {isNewUser
             ? "Play tracks across the phonk catalog — your history, top artists and favorite subgenres shape every pick here."
@@ -100,7 +102,7 @@ export default async function RecommendationsPage() {
             if (!sub) return null;
             const title = sub.aka ? `${sub.name} (${sub.aka})` : sub.name;
             return (
-              <Suspense key={slug} fallback={<TrackStrip eyebrow={sub.group} title={title} tracks={[]} loading />}>
+              <Suspense key={slug} fallback={<TrackStrip title={title} description={sub.group} tracks={[]} loading />}>
                 <SubgenreStrip slug={slug} subgenre={sub} likedIds={likedIds} />
               </Suspense>
             );
@@ -168,9 +170,8 @@ async function SubgenreStrip({ slug, subgenre, likedIds }: { slug: string; subge
   return (
     <TrackStrip
       icon={subgenre.icon}
-      eyebrow={subgenre.group}
       title={`More “${subgenre.name}”`}
-      description="Deeper into the sound you play the most."
+      description={`${subgenre.group} · Deeper into the sound you play the most.`}
       tracks={tracks}
       likedIds={likedIds}
     />

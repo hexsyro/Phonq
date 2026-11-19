@@ -40,8 +40,9 @@ export default async function PlaylistDetailPage({ params }: PlaylistDetailPageP
     <div className="px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Playlist</p>
-          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight">{playlist.name}</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight">
+            <span className="sr-only">Playlist: </span>{playlist.name}
+          </h1>
           {playlist.description && (
             <p className="mt-2 max-w-lg text-sm text-muted-foreground">{playlist.description}</p>
           )}

@@ -160,9 +160,8 @@ export async function SubgenreRow({ slug, likedIds }: { slug: string; likedIds: 
   return (
     <TrackStrip
       icon={subgenre?.icon}
-      eyebrow={subgenre?.group}
       title={subgenre?.name ?? slug}
-      description={subgenre?.aka}
+      description={subgenre ? (subgenre.aka ? `${subgenre.group} · ${subgenre.aka}` : subgenre.group) : undefined}
       tracks={tracks}
       likedIds={likedIds}
       seeAllHref={`/app/genres/${slug}`}

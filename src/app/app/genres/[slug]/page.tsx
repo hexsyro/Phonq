@@ -39,8 +39,9 @@ export default async function GenrePage({ params }: GenrePageProps) {
             <Icon className="size-7" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-primary">{subgenre.group}</p>
-            <h1 className="mt-1 font-display text-3xl font-bold tracking-tight">{subgenre.name}</h1>
+            <h1 className="font-display text-3xl font-bold tracking-tight">
+              <span className="sr-only">{subgenre.group}: </span>{subgenre.name}
+            </h1>
             {subgenre.aka && <p className="mt-1 text-sm text-muted-foreground">{subgenre.aka}</p>}
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">{subgenre.description}</p>
           </div>

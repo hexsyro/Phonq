@@ -62,8 +62,9 @@ export default async function AlbumPage({ params }: AlbumPageProps) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary/80">Album</p>
-          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">{album.name}</h1>
+          <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            <span className="sr-only">Album: </span>{album.name}
+          </h1>
 
           {album.artistName ? (
             getArtistHref(album.artistId, album.artistName) ? (

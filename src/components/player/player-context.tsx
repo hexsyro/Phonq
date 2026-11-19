@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 
 import { YouTubeEngine, type YouTubeEngineHandle, type YouTubeEngineState } from "@/components/player/youtube-engine";
+import { proxiedDirectAudioUrl } from "@/lib/audio-stream";
 import type { Track } from "@/lib/jamendo";
 import { mediaErrorName } from "@/lib/waveform";
 import { reorderWithIndex } from "@/lib/utils";
@@ -57,36 +58,18 @@ const VOLUME_KEY = "phonq:volume";
  * the decorative-animation path. */
 const MAX_STREAM_RETRIES = 2;
 
-const JAMENDO_STREAM_HOSTS = new Set([
-  "api.jamendo.com",
-  "prod-1.storage.jamendo.com",
-  "prod-2.storage.jamendo.com",
-  "prod-3.storage.jamendo.com",
-  "mp3.jamendo.com",
-  "mp3d.jamendo.com",
-]);
-
 /**
  * Resolves the same-origin URL the native `<audio>` element should load for a
- * track. Jamendo streams are routed through the CORS-safe `/api/audio` proxy
- * (their CDN sends no `Access-Control-Allow-Origin`); YouTube-sourced tracks
- * play through the `/api/youtube/stream` proxy, which extracts and streams the
- * audio server-side. Non-Jamendo URLs are passed through untouched.
+ * track. Direct streams from providers that block cross-origin audio (Jamendo,
+ * ccMixter) use the CORS-safe `/api/audio` proxy; YouTube-sourced tracks play
+ * through the `/api/youtube/stream` proxy. Other URLs pass through untouched.
  */
 function proxiedAudioUrl(track: Track | null): string {
   if (track?.source === "youtube") {
     return track.videoId ? `/api/youtube/stream?videoId=${encodeURIComponent(track.videoId)}` : "";
   }
   if (!track?.audioUrl) return "";
-  try {
-    const u = new URL(track.audioUrl);
-    if (u.protocol === "https:" && JAMENDO_STREAM_HOSTS.has(u.host)) {
-      return `/api/audio?url=${encodeURIComponent(track.audioUrl)}`;
-    }
-  } catch {
-    /* fall through */
-  }
-  return track.audioUrl;
+  return proxiedDirectAudioUrl(track.audioUrl);
 }
 
 
@@ -117,7 +100,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [duration, setDuration] = React.useState(0);
   const [volume, setVolumeState] = React.useState(() => {
     if (typeof window === "undefined") return 0.8;
-    const saved = Number(window.localStorage.getItem(VOLUME_KEY));
+    const savedValue = window.localStorage.getItem(VOLUME_KEY);
+    // Number(null) is 0, so a missing key must be checked explicitly or every
+    // first-time visitor starts muted.
+    if (savedValue == null || savedValue === "") return 0.8;
+    const saved = Number(savedValue);
     return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.8;
   });
   const [muted, setMuted] = React.useState(false);

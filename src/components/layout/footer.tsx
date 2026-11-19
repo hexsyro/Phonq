@@ -10,9 +10,9 @@ import { marketingNav } from "@/content/site";
 
 export function Footer() {
   return (
-    <footer className="border-t border-border bg-muted/30">
-      <div className="mx-auto max-w-screen-2xl px-4 py-12 sm:py-16 sm:px-6">
-         <div className="flex flex-wrap gap-8 sm:gap-10">
+    <footer className="border-t border-border bg-surface">
+      <div className="mx-auto max-w-screen-2xl px-4 py-14 sm:py-16 sm:px-6">
+         <div className="flex flex-wrap gap-10 sm:gap-12">
            <div className="w-64 flex-shrink-0 mr-auto">
              <Logo />
              <p className="mt-4 max-w-sm text-sm text-muted-foreground">
@@ -41,11 +41,11 @@ export function Footer() {
 
            {marketingNav.map((group) => (
              <div key={group.label} className="flex min-w-[140px] flex-col">
-               <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">{group.label}</p>
-               <ul className="space-y-2">
+               <p className="mb-3 text-sm font-semibold text-foreground">{group.label}</p>
+               <ul className="space-y-2.5">
                  {group.items.map((item) => (
                    <li key={item.href}>
-                      <Link href={item.href} className="text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4">
+                      <Link href={item.href} className="text-sm text-muted-foreground transition-colors hover:text-primary hover:underline underline-offset-4">
                        {item.label}
                      </Link>
                    </li>

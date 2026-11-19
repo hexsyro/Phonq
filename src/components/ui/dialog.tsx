@@ -33,6 +33,9 @@ export function Dialog({ open, onOpenChange, title, description, children, class
   const lastFocusedRef = React.useRef<HTMLElement | null>(null);
   const [closing, setClosing] = React.useState(false);
   const [mounted, setMounted] = React.useState(open);
+  const [portalTarget] = React.useState<HTMLElement | null>(() =>
+    typeof document === "undefined" ? null : document.body,
+  );
 
   React.useEffect(() => {
     onOpenChangeRef.current = onOpenChange;
@@ -44,9 +47,15 @@ export function Dialog({ open, onOpenChange, title, description, children, class
       setMounted(true);
       setClosing(false);
       lastFocusedRef.current = document.activeElement as HTMLElement | null;
-      panelRef.current?.focus();
     }
   }, [open]);
+
+  React.useEffect(() => {
+    if (!mounted || !open || closing) return;
+    // The portal subtree doesn't exist in the effect that flips `mounted`, so
+    // move focus here — after the dialog has actually been committed.
+    panelRef.current?.focus();
+  }, [mounted, open, closing]);
 
   React.useEffect(() => {
     if (!open && mounted) {
@@ -100,13 +109,13 @@ export function Dialog({ open, onOpenChange, title, description, children, class
     };
   }, [mounted]);
 
-  if (!mounted) return null;
+  if (!mounted || !portalTarget) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
       <div
         className={cn(
-          "absolute inset-0 bg-black/60 backdrop-blur-md",
+          "absolute inset-0 bg-black/65",
           closing ? "animate-fade-up-out" : "transition-opacity",
         )}
         onClick={() => onOpenChange(false)}
@@ -120,15 +129,15 @@ export function Dialog({ open, onOpenChange, title, description, children, class
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          "relative z-10 w-full max-w-md max-h-[85vh] overflow-y-auto rounded-t-2xl border border-border bg-popover p-6 text-popover-foreground shadow-2xl outline-none sm:rounded-2xl",
+          "relative z-10 w-full max-w-md max-h-[85vh] overflow-y-auto rounded-2xl border border-border-strong bg-popover p-6 text-popover-foreground shadow-2xl outline-none",
           closing ? "animate-fade-up-out" : "animate-fade-up",
           className,
         )}
       >
-        <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="mb-5 flex items-start justify-between gap-4">
           <div>
             {title && (
-              <h2 id={titleId} className="font-display text-lg font-semibold">
+              <h2 id={titleId} className="font-display text-xl font-semibold">
                 {title}
               </h2>
             )}
@@ -141,7 +150,7 @@ export function Dialog({ open, onOpenChange, title, description, children, class
           <button
             type="button"
             onClick={() => onOpenChange(false)}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-label="Close"
           >
             <X className="size-4" />
@@ -149,6 +158,7 @@ export function Dialog({ open, onOpenChange, title, description, children, class
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    portalTarget,
   );
 }

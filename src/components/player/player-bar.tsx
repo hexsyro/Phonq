@@ -86,7 +86,7 @@ export function PlayerBar() {
     setQueueOpen,
   } = usePlayer();
 
-  const iconClass = "text-muted-foreground transition-colors hover:text-foreground";
+  const iconClass = "rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground";
   const [currentTrackId, setCurrentTrackId] = React.useState(currentTrack?.id ?? null);
   const [scrubValue, setScrubValue] = React.useState(currentTime);
   const [isScrubbing, setIsScrubbing] = React.useState(false);
@@ -102,7 +102,45 @@ export function PlayerBar() {
     setIsScrubbing(false);
   }
 
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (currentTrack) {
+      root.dataset.player = "active";
+    } else {
+      delete root.dataset.player;
+    }
+    return () => {
+      delete root.dataset.player;
+    };
+  }, [currentTrack]);
+
+  const barRef = React.useRef<HTMLDivElement>(null);
   const volumeRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const root = document.documentElement;
+    const bar = barRef.current;
+    if (!bar || !currentTrack) {
+      root.style.removeProperty("--player-offset");
+      return;
+    }
+
+    const update = () => {
+      root.style.setProperty("--player-offset", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    };
+    update();
+
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(bar);
+    window.addEventListener("resize", update);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      root.style.removeProperty("--player-offset");
+    };
+  }, [currentTrack]);
+
   React.useEffect(() => {
     const el = volumeRef.current;
     if (!el) return;
@@ -157,13 +195,22 @@ export function PlayerBar() {
   if (!currentTrack) return null;
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/90 backdrop-blur-lg transition-all duration-300 animate-slide-up pb-[max(env(safe-area-inset-bottom),0.375rem)]">
+    <div
+      ref={barRef}
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border-strong bg-background transition-all duration-300 animate-slide-up pb-[max(env(safe-area-inset-bottom),0.375rem)]"
+    >
       <div className="px-3 pt-1.5 sm:px-6">
-        <Waveform className="h-8 sm:h-9 rounded-lg opacity-70" />
+        <Waveform className="h-8 sm:h-9 rounded-lg opacity-60" />
       </div>
 
-      <div className="flex items-center gap-2 px-3 pb-1.5 sm:hidden">
-        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{formatDuration(displayValue)}</span>
+      <div className="flex items-center gap-2 px-3 pt-2 sm:hidden">
+        <span className="min-w-0 truncate text-xs font-medium">{currentTrack.name}</span>
+        <span className="text-muted-foreground" aria-hidden>·</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{currentTrack.artistName}</span>
+      </div>
+
+      <div className="flex items-center gap-2 px-3 pb-1.5 pt-1 sm:hidden">
+        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{formatDuration(displayValue)}</span>
         <Slider
           value={Math.min(displayValue, duration || 1)}
           max={duration || 1}
@@ -181,7 +228,7 @@ export function PlayerBar() {
           aria-label="Seek"
           className="flex-1"
         />
-        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
+        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
       </div>
 
       <div className="mx-auto flex h-16 max-w-screen-2xl items-center gap-3 px-3 sm:gap-4 sm:px-6">
@@ -269,7 +316,7 @@ export function PlayerBar() {
             <button
               type="button"
               onClick={togglePlay}
-              className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 transition-transform hover:scale-105 active:scale-95"
+              className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md shadow-primary/25 transition-transform hover:scale-105 active:scale-95 focus-visible:ring-4 focus-visible:ring-ring/25"
               aria-label={isPlaying ? "Pause" : "Play"}
             >
               <PlayPauseIcon playing={isPlaying} loading={isLoading} />
@@ -309,11 +356,12 @@ export function PlayerBar() {
                   window.setTimeout(() => setReleasePulse(false), 220);
                 }}
                 onKeyDown={handleSeekKeyDown}
+                aria-label="Seek"
                 className="flex-1"
               />
               {isScrubbing ? (
                 <span
-                  className={cn("pointer-events-none absolute -top-8 rounded-full border border-border/60 bg-background/95 px-2 py-1 text-[10px] font-medium text-foreground shadow-lg shadow-black/10 backdrop-blur", releasePulse && "animate-burst")}
+                  className={cn("pointer-events-none absolute -top-8 rounded-full border border-border-strong bg-popover px-2 py-1 text-[11px] font-medium text-foreground shadow-lg", releasePulse && "animate-burst")}
                   style={{ left: `${Math.max(0, Math.min(100, progressPercent))}%`, transform: "translateX(-50%)" }}
                 >
                   {formatDuration(previewTime)}
@@ -342,8 +390,8 @@ export function PlayerBar() {
               )}
             </button>
             <div className="relative w-24">
-              <Slider value={muted ? 0 : volume} max={1} step={0.01} onValueChange={setVolume} className="w-24" />
-              <div className="mt-2 flex items-center justify-between text-[7px] uppercase tracking-[0.2em] text-muted-foreground/60">
+              <Slider value={muted ? 0 : volume} max={1} step={0.01} onValueChange={setVolume} aria-label="Volume" className="w-24" />
+              <div className="mt-2 flex items-center justify-between text-[10px] tabular-nums text-muted-foreground">
                 {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
                   <span key={tick} className="inline-flex flex-col items-center gap-1">
                     <span className="h-1.5 w-px rounded-full bg-muted-foreground/40" />

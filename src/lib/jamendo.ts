@@ -131,6 +131,10 @@ export interface Track {
   image: string | null;
   imageSmall: string | null;
   licenseName: string | null;
+  /** Canonical Creative Commons deed for third-party CC providers. */
+  licenseUrl?: string | null;
+  /** Provider upload page used for attribution when `source` is not Jamendo. */
+  sourceUrl?: string | null;
   genre: string | null;
   bpm: number | null;
   speed: string | null;
@@ -150,11 +154,11 @@ export interface Track {
    */
   subgenre?: string | null;
   /**
-   * Where the track's audio comes from. "jamendo" (default) tracks play through
-   * the proxied `<audio>` element; "youtube" tracks have no direct stream and
-   * play through the YouTube IFrame Player API.
+   * Where the track's audio comes from. "jamendo" (default) and "ccmixter"
+   * tracks play through the proxied `<audio>` element; "youtube" tracks have
+   * no direct stream and play through the YouTube IFrame Player API.
    */
-  source?: "jamendo" | "youtube";
+  source?: "jamendo" | "youtube" | "ccmixter";
   /** YouTube video id when `source` is "youtube". */
   videoId?: string | null;
   /** Thumbnail for a YouTube-sourced track (maps to `image` when present). */

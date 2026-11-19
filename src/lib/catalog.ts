@@ -29,6 +29,7 @@ import { FEATURED_TRACKS } from "@/content/featured-tracks";
 import type { FeaturedTrack } from "@/content/featured-types";
 import * as youtube from "@/lib/youtube";
 import type { YouTubeVideo } from "@/lib/youtube";
+import * as ccmixter from "@/lib/ccmixter";
 
 export type CatalogProvider = "live" | "degraded" | "static";
 
@@ -262,6 +263,8 @@ async function cacheTracks(tracks: Track[]): Promise<void> {
     image: t.image,
     imageSmall: t.imageSmall,
     licenseName: t.licenseName,
+    licenseUrl: t.licenseUrl ?? null,
+    sourceUrl: t.sourceUrl ?? null,
     genre: t.genre,
     bpm: t.bpm,
     speed: t.speed,
@@ -273,7 +276,8 @@ async function cacheTracks(tracks: Track[]): Promise<void> {
     downloadsTotal: t.downloadsTotal,
     releaseDate: t.releaseDate,
     audioDownloadAllowed: t.audioDownloadAllowed,
-    source: "jamendo",
+    source: t.source ?? "jamendo",
+    videoId: t.videoId ?? null,
   }));
 
   try {
@@ -310,6 +314,8 @@ function dbRowToTrack(row: {
   image: string | null;
   imageSmall: string | null;
   licenseName: string | null;
+  licenseUrl?: string | null;
+  sourceUrl?: string | null;
   genre: string | null;
   bpm: number | null;
   speed: string | null;
@@ -321,6 +327,8 @@ function dbRowToTrack(row: {
   downloadsTotal: number;
   releaseDate: string | null;
   audioDownloadAllowed: boolean;
+  source?: string | null;
+  videoId?: string | null;
 }): Track {
   return {
     id: row.id,
@@ -335,6 +343,8 @@ function dbRowToTrack(row: {
     image: row.image,
     imageSmall: row.imageSmall,
     licenseName: row.licenseName,
+    licenseUrl: row.licenseUrl ?? undefined,
+    sourceUrl: row.sourceUrl ?? undefined,
     genre: row.genre,
     bpm: row.bpm,
     speed: row.speed,
@@ -346,6 +356,8 @@ function dbRowToTrack(row: {
     downloadsTotal: row.downloadsTotal,
     releaseDate: row.releaseDate,
     audioDownloadAllowed: row.audioDownloadAllowed,
+    source: row.source === "youtube" || row.source === "ccmixter" ? row.source : "jamendo",
+    videoId: row.videoId ?? null,
     subgenre:
       classifyTrack({
         name: row.name,
@@ -382,6 +394,7 @@ function featuredToTrack(t: FeaturedTrack): Track {
     downloadsTotal: t.downloadsTotal,
     releaseDate: t.releaseDate,
     audioDownloadAllowed: t.audioDownloadAllowed,
+    source: "jamendo",
     subgenre:
       classifyTrack({
         name: t.name,
@@ -491,6 +504,24 @@ export async function fetchYouTubeQueryFill(query: string, limit = 12, subgenre?
   if (limit <= 0) return [];
   const videos = await youtube.fetchQueryVideos(query, limit, subgenre);
   return videos.map(youtubeToTrack);
+}
+
+/**
+ * Additive ccMixter fill. This provider is optional: any failure is swallowed
+ * so a ccMixter outage can never flip Jamendo catalog status to degraded.
+ */
+async function fetchCcMixterFill(
+  limit: number,
+  opts: { subgenre?: string; query?: string; offset?: number },
+): Promise<Track[]> {
+  if (limit <= 0) return [];
+  const raw = await ccmixter.fetchCcMixterTracks({
+    search: opts.query?.trim() || undefined,
+    subgenre: opts.subgenre,
+    limit,
+    offset: opts.offset ?? 0,
+  });
+  return curatedTracks(raw, { subgenre: opts.subgenre }).slice(0, limit);
 }
 
 /** Daily YouTube search budget status, for the health/admin surface. */
@@ -672,7 +703,7 @@ export async function fetchTracks(params: TracksParams = {}): Promise<Track[]> {
     if (await catalogFresh()) {
       const cached = await queryDbTracks(opts);
       if (cached && cached.length > 0) {
-        return fillYouTubeGaps(cached, { limit: pageSize, subgenre: opts.subgenre, query: opts.search });
+        return fillCatalogGaps(cached, { limit: pageSize, subgenre: opts.subgenre, query: opts.search, offset: opts.offset });
       }
     }
 
@@ -690,46 +721,92 @@ export async function fetchTracks(params: TracksParams = {}): Promise<Track[]> {
     await writeSuccessStatus();
 
     const page = tracks.slice(start, start + pageSize);
-    // Auto-insert YouTube songs to fill the window when curated Jamendo content
-    // runs short; specific-id fetches (queue/favorites restoration) stay exact.
-    return fillYouTubeGaps(page, { limit: pageSize, subgenre: opts.subgenre, query: opts.search });
+    // Auto-insert legal fallback tracks when curated Jamendo content runs short;
+    // specific-id fetches (queue/favorites restoration) stay exact.
+    return fillCatalogGaps(page, { limit: pageSize, subgenre: opts.subgenre, query: opts.search, offset: start });
   } catch (err) {
     await writeFailureStatus(err);
     const cached = await queryDbTracks(opts);
-    if (cached && cached.length > 0) return fillYouTubeGaps(cached, { limit: opts.limit ?? 24, subgenre: opts.subgenre, query: opts.search });
+    if (cached && cached.length > 0) {
+      // Specific-id requests (favorites, history, playlists, queue restore)
+      // must stay exact. Gap filling would substitute an unrelated track the
+      // user never saved whenever Jamendo is unavailable.
+      return byId
+        ? cached
+        : fillCatalogGaps(cached, { limit: opts.limit ?? 24, subgenre: opts.subgenre, query: opts.search, offset: opts.offset });
+    }
     const staticTracks = await queryStaticTracks(opts);
-    return fillYouTubeGaps(staticTracks, { limit: opts.limit ?? 24, subgenre: opts.subgenre, query: opts.search });
+    return byId
+      ? staticTracks
+      : fillCatalogGaps(staticTracks, { limit: opts.limit ?? 24, subgenre: opts.subgenre, query: opts.search, offset: opts.offset });
+  }
+}
+
+/**
+ * App Router dynamic segments can reach server components percent-encoded
+ * (e.g. `ccm%3A69116` for `/track/ccm:69116`). Decode defensively so
+ * provider-prefixed ids always route to their own adapter.
+ */
+function normalizeTrackId(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
   }
 }
 
 export async function fetchTrack(id: string): Promise<Track | null> {
+  id = normalizeTrackId(id);
   if (id.startsWith("yt:")) {
     const [video] = await youtube.fetchVideosByIds([id.slice(3)]);
     return video ? youtubeToTrack(video) : null;
+  }
+  if (id.startsWith("ccm:")) {
+    // ccMixter is an optional provider. Its outage must not 500 a track page.
+    try {
+      return await ccmixter.fetchCcMixterTrackById(id);
+    } catch (error) {
+      console.error("[catalog] ccMixter id lookup failed", error);
+      return null;
+    }
   }
   const [track] = await fetchTracks({ ids: [id], limit: 1 });
   return track ?? null;
 }
 
 export async function fetchTracksByIds(ids: string[]): Promise<Track[]> {
-  const unique = [...new Set(ids.filter(Boolean))];
+  const unique = [...new Set(ids.filter(Boolean).map(normalizeTrackId))];
   if (unique.length === 0) return [];
 
-  // YouTube tracks are stored under `yt:<videoId>` and live in `youtube_videos`
-  // (not `cached_tracks`), so resolve them through the YouTube table directly.
+  // Provider-prefixed ids must never be sent to the Jamendo client: user
+  // libraries store raw track ids, and YouTube/ccMixter live in their own APIs.
   const youtubeIds = unique.filter((id) => id.startsWith("yt:"));
-  const jamendoIds = unique.filter((id) => !id.startsWith("yt:"));
+  const ccMixterIds = unique.filter((id) => id.startsWith("ccm:"));
+  const jamendoIds = unique.filter((id) => !id.startsWith("yt:") && !id.startsWith("ccm:"));
 
-  const tracks: Track[] = [];
+  const byId = new Map<string, Track>();
   for (let i = 0; i < jamendoIds.length; i += 100) {
     const chunk = jamendoIds.slice(i, i + 100);
-    tracks.push(...(await fetchTracks({ ids: chunk, limit: chunk.length })));
+    for (const track of await fetchTracks({ ids: chunk, limit: chunk.length })) {
+      byId.set(track.id, track);
+    }
   }
   if (youtubeIds.length > 0) {
     const videos = await youtube.fetchVideosByIds(youtubeIds.map((id) => id.slice(3)));
-    tracks.push(...videos.map(youtubeToTrack));
+    for (const track of videos.map(youtubeToTrack)) byId.set(track.id, track);
   }
-  return tracks;
+  if (ccMixterIds.length > 0) {
+    // A ccMixter outage must not break favorites/history/playlists that also
+    // contain Jamendo or YouTube tracks; skip just this provider's rows.
+    try {
+      for (const track of await ccmixter.fetchCcMixterTracksByIds(ccMixterIds)) {
+        byId.set(track.id, track);
+      }
+    } catch (error) {
+      console.error("[catalog] ccMixter library lookup failed", error);
+    }
+  }
+  return unique.map((id) => byId.get(id)).filter((track): track is Track => track != null);
 }
 
 /** Phonk-distinctive words used to recognize phonk radios (unlike
@@ -798,50 +875,59 @@ export async function fetchRadios(): Promise<Radio[]> {
 export async function fetchTrendingPhonk(limit = 24): Promise<Track[]> {
   if (await catalogFresh()) {
     const cached = await queryDbTracks({ limit, phonkOnly: true });
-    if (cached && cached.length > 0) return fillYouTubeGaps(cached, { limit });
+    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
   }
   try {
     const tracks = await jamendo.fetchTrendingPhonk(Math.min(limit * 4, 100));
     await cacheTracks(tracks);
     await writeSuccessStatus();
-    return fillYouTubeGaps(curatedTracks(tracks, {}).slice(0, limit), { limit });
+    return fillCatalogGaps(curatedTracks(tracks, {}).slice(0, limit), { limit });
   } catch (err) {
     await writeFailureStatus(err);
     const cached = await queryDbTracks({ limit, phonkOnly: true });
-    if (cached && cached.length > 0) return fillYouTubeGaps(cached, { limit });
-    return fillYouTubeGaps(await queryStaticTracks({ limit, phonkOnly: true }), { limit });
+    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
+    return fillCatalogGaps(await queryStaticTracks({ limit, phonkOnly: true }), { limit });
   }
 }
 
 export async function fetchFreshDrops(limit = 24): Promise<Track[]> {
   if (await catalogFresh()) {
     const cached = await queryDbTracks({ limit, order: "dateadded_desc", phonkOnly: true });
-    if (cached && cached.length > 0) return fillYouTubeGaps(cached, { limit });
+    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
   }
   try {
     const tracks = await jamendo.fetchFreshDrops(Math.min(limit * 4, 100));
     await cacheTracks(tracks);
     await writeSuccessStatus();
-    return fillYouTubeGaps(curatedTracks(tracks, {}).slice(0, limit), { limit });
+    return fillCatalogGaps(curatedTracks(tracks, {}).slice(0, limit), { limit });
   } catch (err) {
     await writeFailureStatus(err);
     const cached = await queryDbTracks({ limit, order: "dateadded_desc", phonkOnly: true });
-    if (cached && cached.length > 0) return fillYouTubeGaps(cached, { limit });
-    return fillYouTubeGaps(await queryStaticTracks({ limit, order: "dateadded_desc", phonkOnly: true }), { limit });
+    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
+    return fillCatalogGaps(await queryStaticTracks({ limit, order: "dateadded_desc", phonkOnly: true }), { limit });
   }
 }
 
 export async function searchTracks(query: string, limit = 30, subgenre?: string): Promise<Track[]> {
   if (!query.trim()) return [];
-  const topUpFromYouTube = async (results: Track[]): Promise<Track[]> => {
+  const topUpShortPage = async (results: Track[]): Promise<Track[]> => {
     // Search fill: when Jamendo's CC catalog comes back short or empty for a
     // phonk query (YouTube/SoundCloud-native artists) — or when the upstream is
     // degraded entirely — top up with budget-gated live YouTube search results
     // for the exact query so search never renders empty. Winners are persisted
     // on the run, so later identical queries are free DB reads.
-    if (results.length >= limit) return results.slice(0, limit);
-    const filled = await fetchYouTubeQueryFill(query.trim(), limit - results.length, subgenre);
-    return dedupeTracks([...results, ...filled]).slice(0, limit);
+    let merged = results.slice(0, limit);
+    if (merged.length >= limit) return merged;
+    const filled = await fetchYouTubeQueryFill(query.trim(), limit - merged.length, subgenre);
+    merged = dedupeTracks([...merged, ...filled]).slice(0, limit);
+    if (merged.length >= limit) return merged;
+    try {
+      const ccMixter = await fetchCcMixterFill(limit - merged.length, { query: query.trim(), subgenre });
+      merged = dedupeTracks([...merged, ...ccMixter]).slice(0, limit);
+    } catch {
+      /* optional provider — never affect Jamendo catalog health */
+    }
+    return merged;
   };
   try {
     const tags = subgenre ? (getSubgenre(subgenre)?.jamendoTags ?? PHONK_FAMILY_QUERY_TAGS) : PHONK_FAMILY_QUERY_TAGS;
@@ -856,13 +942,13 @@ export async function searchTracks(query: string, limit = 30, subgenre?: string)
       candidates.push(...curatedTracks(enriched2, { subgenre }));
     }
     await writeSuccessStatus();
-    return topUpFromYouTube(candidates);
+    return topUpShortPage(candidates);
   } catch (err) {
     await writeFailureStatus(err);
     const cached = await queryDbTracks({ search: query.trim(), limit, subgenre, phonkOnly: true });
-    if (cached && cached.length > 0) return topUpFromYouTube(cached);
+    if (cached && cached.length > 0) return topUpShortPage(cached);
     const staticTracks = await queryStaticTracks({ search: query.trim(), limit, subgenre, phonkOnly: true });
-    return topUpFromYouTube(staticTracks);
+    return topUpShortPage(staticTracks);
   }
 }
 
@@ -881,6 +967,9 @@ export async function fetchSubgenreTracks(slug: string, limit = 24): Promise<Tra
   if (tracks.length < limit) {
     tracks = dedupeTracks([...tracks, ...(await fetchYouTubeLiveFill(slug, limit - tracks.length))]);
   }
+  // `fetchTracks` already runs fillCatalogGaps, whose final step is the same
+  // ccMixter fill. Calling it again here would duplicate the API request and
+  // churn result ordering for the same short page.
   return tracks.slice(0, limit);
 }
 
@@ -897,16 +986,14 @@ function dedupeTracks<T extends Track>(tracks: T[]): T[] {
 }
 
 /**
- * Auto-insert YouTube songs into any catalog surface that comes back short or
- * empty - the "everywhere" twin of the genre and search gap fills. Live
- * content stays primary; cached YouTube seeds (free DB reads) top up short
- * pages; budget-gated live searches only run when there is a concrete intent
- * (a subgenre or a query) and the page is still short, or (once per day, for
- * the generic "phonk" pool) when a generic page is completely empty.
+ * Top up any catalog surface that comes back short or empty. Jamendo stays
+ * primary; cached YouTube seeds (free DB reads) and budget-gated live YouTube
+ * searches run first exactly as before. ccMixter is a final, independently
+ * guarded fallback for pages that are still short.
  */
-async function fillYouTubeGaps(
+async function fillCatalogGaps(
   tracks: Track[],
-  opts: { limit: number; subgenre?: string; query?: string },
+  opts: { limit: number; subgenre?: string; query?: string; offset?: number },
 ): Promise<Track[]> {
   if (opts.limit <= 0) return [];
   if (tracks.length >= opts.limit) return tracks.slice(0, opts.limit);
@@ -923,15 +1010,28 @@ async function fillYouTubeGaps(
     } else if (opts.subgenre) {
       merged = dedupeTracks([...merged, ...(await fetchYouTubeLiveFill(opts.subgenre, short()))]);
     } else if (merged.length === 0) {
-       // Generic page with nothing at all: rescue it with a single budget-gated
-       // "phonk" search (throttled to once per day by the query fill) whose
-       // winners become the cached general pool for later free reads.
-       merged = dedupeTracks([...merged, ...(await fetchYouTubeQueryFill("phonk", short()))]);
-     }
-   }
+      // Generic page with nothing at all: rescue it with a single budget-gated
+      // "phonk" search (throttled to once per day by the query fill) whose
+      // winners become the cached general pool for later free reads.
+      merged = dedupeTracks([...merged, ...(await fetchYouTubeQueryFill("phonk", short()))]);
+    }
+  }
 
-   return merged.slice(0, opts.limit);
- }
+  if (merged.length < opts.limit) {
+    try {
+      const ccMixter = await fetchCcMixterFill(short(), {
+        subgenre: opts.subgenre,
+        query: opts.query,
+        offset: opts.offset,
+      });
+      merged = dedupeTracks([...merged, ...ccMixter]);
+    } catch {
+      /* optional provider — never affect Jamendo catalog health */
+    }
+  }
+
+  return merged.slice(0, opts.limit);
+}
 
 /* ------------------------------------------------------------------ */
 /* Artist + album views (v1.1)                                        */

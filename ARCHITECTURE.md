@@ -15,6 +15,7 @@ Browser
             │
             ├─ Catalog layer (src/lib/catalog.ts)
             │     ├─ Jamendo API (https://api.jamendo.com/v3.0) ── audio streams + metadata (default)
+            │     ├─ ccMixter API ── keyless CC-licensed fallback for still-short pages
             │     ├─ YouTube Data API v3 ── genre-gap fill via IFrame Player
             │     │     ├─ src/lib/youtube.ts ── resolve/search/cache orchestration
             │     │     ├─ src/lib/youtube-pool.ts ── **10-project quota pool router**
@@ -36,11 +37,11 @@ Browser
             └─ Neon PostgreSQL (via Prisma + @prisma/adapter-neon) ── user data
 ```
 
-Music never touches our servers. Jamendo streams are fetched directly from their CDN
-(which is what makes serving the whole catalog free); YouTube-sourced tracks play through
-the official IFrame Player API (a 200×200 hidden-but-live element + our custom UI on top).
-Playback therefore survives upstream outages — only the metadata feed degrades, falling
-back in a ladder (below).
+Jamendo and ccMixter direct streams are range-forwarded through the same-origin `/api/audio`
+proxy so browser playback works despite upstream CORS restrictions; YouTube-sourced tracks
+play through the official IFrame Player API (a 200×200 hidden-but-live element + our custom
+UI on top). Playback therefore survives upstream outages — only the metadata feed degrades,
+falling back in a ladder (below).
 
 ## Folders
 
@@ -99,13 +100,15 @@ old per-instance map once Redis is wired (falling back to it while Redis is down
 The catalog is **not** a primary store. It lives on Jamendo (with YouTube filling genre
 gaps), and Phonq degrades in a ladder: live Jamendo → `cached_tracks` (Postgres, written
 throttled on success) → bundled static snapshot in `src/content/featured-tracks.ts`.
-`getCatalogStatus()` reflects the active provider and never lets upstream error strings
-reach the UI (errors are logged server-side only).
+ccMixter adds keyless, license-verified tracks only to pages that are still short; it is
+independently guarded and never changes `getCatalogStatus()`. The status reflects only the
+Jamendo provider and never lets upstream error strings reach the UI (errors are logged
+server-side only).
 
 ## The player (`player-context.tsx`)
 
 - One `<audio>` element for all tracks, owned by `PlayerProvider` (wrapped in the root layout).
-  Jamendo streams play via the `/api/audio` same-origin proxy; YouTube-sourced tracks play via the
+  Jamendo and ccMixter streams play via the `/api/audio` same-origin proxy; YouTube-sourced tracks play via the
   `/api/youtube/stream` proxy (`src/lib/youtube-stream.ts` extracts a deciphered audio URL with
   youtube.js — clients rotate ANDROID_VR → MWEB → WEB, with a yt-dlp `-g` fallback — then streams
   the bytes back same-origin, forwarding Range requests so seeking works).
@@ -132,6 +135,7 @@ reach the UI (errors are logged server-side only).
 | `GET /api/v1/tracks`           | no   | Public read-only catalog API (rate-limited) |
 | `GET /api/v1/search`           | no   | Public read-only search API (rate-limited) |
 | `GET /api/health`              | no   | Uptime check + current catalog provider |
+| `GET /api/audio`               | no   | Range-forwarding proxy for Jamendo/ccMixter direct streams (allowlisted hosts) |
 | `GET /api/youtube/*`           | no   | YouTube resolve / genre-fill / quota + Redis bandwidth status (rate-limited) |
 | `GET /api/youtube/stream`      | no   | Same-origin audio proxy for YouTube tracks: youtube.js/yt-dlp extraction + Range-forwarding stream (rate-limited) |
 | `GET /api/download/:videoId`   | no   | Download a YouTube track as m4a via yt-dlp (rate-limited, catalog-gated) |

@@ -16,11 +16,11 @@ export function EmptyState({ icon: Icon, title, description, children, className
   return (
     <div
       className={cn(
-        "flex flex-col items-center gap-4 rounded-xl border border-dashed p-12 text-center",
+        "flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border-strong bg-surface/50 px-6 py-12 text-center",
         className,
       )}
     >
-      <span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground/70 animate-fade-up">
+      <span className="flex size-14 items-center justify-center rounded-2xl bg-primary-soft text-primary-soft-foreground animate-fade-up">
         <Icon className="size-7" aria-hidden="true" />
       </span>
       <div>

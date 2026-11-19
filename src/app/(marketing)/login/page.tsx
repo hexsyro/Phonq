@@ -31,53 +31,49 @@ export default function LoginPage() {
   const emailEnabled = Boolean(process.env.AUTH_RESEND_KEY);
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center px-4 py-16">
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_50%_at-50%_0%,color-mix(in_oklab,var(--color-primary)_14%,transparent),transparent)]"
-        aria-hidden
-      />
-      <div className="relative flex w-full max-w-md flex-col items-center">
+    <div className="flex min-h-screen flex-col items-center justify-center px-4 py-16">
+      <div className="flex w-full max-w-md flex-col items-center">
         <Logo />
-        <h1 className="mt-8 font-display text-3xl font-bold tracking-tight">Your music, everywhere</h1>
+        <h1 className="mt-8 font-display text-3xl font-bold tracking-tight text-balance">Your music, everywhere</h1>
         <p className="mt-2 text-center text-muted-foreground">
           Sign in with Google or an email link to sync your library. Takes 5 seconds, costs nothing.
         </p>
 
-        <Card className="mt-8 w-full p-6">
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-success" />
+        <Card className="mt-8 w-full p-6 sm:p-7">
+          <div className="space-y-3 border-b border-border pb-6 text-sm text-muted-foreground">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
               <span>Start listening immediately — no setup required</span>
             </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-success" />
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
               <span>Loved tracks and playlists sync across all devices</span>
             </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-success" />
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
               <span>Cancel anytime. Forever free, no questions asked</span>
             </div>
           </div>
 
           <div className="mt-6">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Here&apos;s what happens in 3 steps</p>
-            <ol className="mt-2 space-y-2 text-sm">
+            <p className="text-sm font-semibold">Here&apos;s what happens in 3 steps</p>
+            <ol className="mt-3 space-y-3 text-sm">
               <li className="flex items-center gap-3">
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">1</span>
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-soft-foreground">1</span>
                 <span>Sign in with Google — we never see your password</span>
               </li>
               <li className="flex items-center gap-3">
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">2</span>
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-soft-foreground">2</span>
                 <span>Your library loads instantly from Day 1</span>
               </li>
               <li className="flex items-center gap-3">
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">3</span>
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-soft-foreground">3</span>
                 <span>Stream the full phonk catalog, ad-free forever</span>
               </li>
             </ol>
           </div>
 
-          <React.Suspense fallback={<div className="h-11 animate-pulse rounded-md bg-muted" />}>
+          <React.Suspense fallback={<div className="h-11 animate-pulse rounded-lg bg-muted" />}>
             <GoogleSignInButton />
           </React.Suspense>
 
@@ -91,7 +87,7 @@ export default function LoginPage() {
                 <span className="h-px flex-1 bg-border" />
               </div>
 
-              <React.Suspense fallback={<div className="h-11 animate-pulse rounded-md bg-muted" />}>
+              <React.Suspense fallback={<div className="h-11 animate-pulse rounded-lg bg-muted" />}>
                 <EmailSignInForm />
               </React.Suspense>
             </>
@@ -101,15 +97,15 @@ export default function LoginPage() {
             </p>
           )}
 
-          <div className="mt-6 flex items-center justify-center gap-3 text-xs text-muted-foreground">
-            <ShieldCheck className="size-4" />
+          <div className="mt-6 flex items-start justify-center gap-2.5 border-t border-border pt-5 text-xs text-muted-foreground">
+            <ShieldCheck className="mt-0.5 size-4 shrink-0" />
             <span>We only use Google to verify your identity. Never your password.</span>
           </div>
         </Card>
 
-        <div className="mt-8 space-y-4">
+        <div className="mt-8 w-full divide-y divide-border">
           {faqItems.map((item) => (
-            <details key={item.q} className="text-sm">
+            <details key={item.q} className="py-3 text-sm">
               <summary className="cursor-pointer list-none font-medium text-foreground">
                 {item.q}
               </summary>

@@ -35,21 +35,22 @@ export function AppHeader({ name, email, image }: AppHeaderProps) {
   }
 
   return (
-    <header className={cn("sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border px-4 backdrop-blur-lg transition-all duration-300 sm:px-6", scrolled ? "border-border/70 bg-background/80" : "border-transparent bg-background/50") }>
-      <form onSubmit={handleSubmit} className="relative w-full max-w-md">
+    <header className={cn("sticky top-0 z-20 flex h-16 items-center gap-3 border-b px-4 transition-colors duration-300 sm:px-6", scrolled ? "border-border bg-background/95" : "border-border/60 bg-background") }>
+      <form onSubmit={handleSubmit} className="relative w-full max-w-md" role="search">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search songs, artists, albums…"
-          className="h-9 w-full rounded-full border border-input bg-muted/50 pl-9 pr-8 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-background focus:ring-2 focus:ring-ring/40"
+          aria-label="Search songs, artists, albums"
+          className="h-10 w-full rounded-lg border border-input bg-surface pl-9 pr-9 text-sm outline-none transition-[border-color,box-shadow,background-color] placeholder:text-muted-foreground/90 focus-visible:border-primary focus-visible:bg-surface-raised focus-visible:ring-4 focus-visible:ring-ring/20"
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery("")}
             aria-label="Clear search"
-            className="absolute right-2.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+            className="absolute right-2.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-border hover:text-foreground"
           >
             <X className="size-3" />
           </button>

@@ -46,7 +46,7 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
   return (
     <div
       className={cn(
-        "group relative overflow-hidden rounded-xl border border-border bg-card p-3 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5",
+        "group relative overflow-hidden rounded-xl border border-border bg-card p-3 shadow-sm transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-within:border-primary/50",
         compact && "p-2.5",
         className,
       )}
@@ -67,7 +67,7 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
         )}
 
         {isCurrent && (
-          <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2 py-1 backdrop-blur-sm">
+          <span className="absolute right-2 top-2 rounded-full bg-black/85 px-2 py-1 text-white">
             <span className="flex h-3 items-end gap-0.5">
               {[0, 1, 2].map((i) => (
                 <span
@@ -81,7 +81,7 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
         )}
 
         {/* Overlay actions on bottom of cover */}
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 p-2 sm:opacity-0 sm:transition-opacity sm:duration-200 sm:group-hover:opacity-100">
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 p-2 sm:opacity-0 sm:transition-opacity sm:duration-200 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
           {downloadHref && canDownloadTrack(track) && (
             <a
               href={downloadHref}
@@ -89,7 +89,7 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
               rel={track.source === "youtube" ? undefined : "noreferrer"}
               download
               onClick={(e) => e.stopPropagation()}
-              className="flex size-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80"
+              className="flex size-8 items-center justify-center rounded-full bg-black/85 text-white transition-colors hover:bg-black"
               aria-label={`Download ${track.name}`}
               title={track.source === "youtube" ? "Download (YouTube)" : "Download (CC license)"}
             >
@@ -99,13 +99,13 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
           <LikeButton
             trackId={track.id}
             initialLiked={liked}
-            className="flex size-8 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm transition-colors hover:bg-black/80 [&_svg]:text-white"
+            className="flex size-8 items-center justify-center rounded-full bg-black/85 text-white transition-colors hover:bg-black [&_svg]:text-white"
           />
           <button
             type="button"
             onClick={handlePlay}
-            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:scale-105 active:scale-95"
-            aria-label={isNowPlaying ? "Pause" : "Play"}
+            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md shadow-primary/25 transition-transform hover:scale-105 active:scale-95"
+            aria-label={isNowPlaying ? `Pause ${track.name}` : `Play ${track.name}`}
           >
             {isNowPlaying ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
           </button>
@@ -117,9 +117,9 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
           <p className={cn("truncate text-sm font-semibold", isCurrent && "text-primary")} title={track.name}>
             {track.name}
           </p>
-          <ArtistLink artistId={track.artistId} artistName={track.artistName} className="truncate text-xs text-muted-foreground" />
+          <ArtistLink artistId={track.artistId} artistName={track.artistName} className="block min-h-6 truncate py-0.5 text-xs leading-5 text-muted-foreground" />
           {getAlbumHref(track.albumId) ? (
-            <AlbumLink albumId={track.albumId} albumName={track.albumName} className="block truncate text-xs text-muted-foreground/70" />
+            <AlbumLink albumId={track.albumId} albumName={track.albumName} className="block min-h-6 truncate py-0.5 text-xs leading-5 text-muted-foreground/70" />
           ) : null}
           {!compact && (
             <div className="mt-1.5 flex items-center gap-1.5">

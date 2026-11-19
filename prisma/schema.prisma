@@ -145,6 +145,10 @@ model CachedTrack {
   image                String?
   imageSmall           String?
   licenseName          String?
+  /// Verifiable Creative Commons deed URL and upstream source page. Round-tripped
+  /// so cache fallback never drops the attribution required by ccMixter's license.
+  licenseUrl           String?
+  sourceUrl            String?
   genre                String?
   bpm                  Int?
   speed                String?
@@ -156,7 +160,7 @@ model CachedTrack {
   downloadsTotal       Int      @default(0)
   releaseDate          String?
   audioDownloadAllowed Boolean  @default(false)
-  source               String   @default("jamendo") // "jamendo" | "youtube"
+  source               String   @default("jamendo") // "jamendo" | "youtube" | "ccmixter"
   /// Set when `source` is "youtube": the YouTube video id used for playback via
   /// the IFrame Player API (no direct audio stream exists for these tracks).
   videoId              String?

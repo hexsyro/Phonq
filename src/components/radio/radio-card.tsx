@@ -53,7 +53,7 @@ export function RadioCard({ radio }: RadioCardProps) {
       type="button"
       onClick={handlePlay}
       disabled={loading}
-      className="group flex flex-col items-center gap-3 rounded-xl border border-border bg-card p-5 text-center transition-colors hover:border-primary/50 hover:bg-muted/30 disabled:opacity-60"
+      className="group flex flex-col items-center gap-3 rounded-xl border border-border bg-card p-5 text-center transition-colors hover:border-primary/50 hover:bg-muted/30 focus-visible:border-primary/50 disabled:opacity-60"
       aria-label={`Play ${radio.displayName} radio`}
       title={`Play ${radio.displayName}`}
     >
@@ -66,7 +66,7 @@ export function RadioCard({ radio }: RadioCardProps) {
         {loading ? (
           <Loader2 className="absolute bottom-0 right-0 size-4 animate-spin rounded-full bg-background p-0.5 text-primary" />
         ) : (
-          <span className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-0 shadow-md transition-opacity group-hover:opacity-100">
+          <span className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
             <Play className="size-2.5 fill-current" />
           </span>
         )}

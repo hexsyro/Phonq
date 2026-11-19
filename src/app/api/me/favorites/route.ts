@@ -11,11 +11,18 @@ export async function GET() {
   const session = await auth();
   if (!session?.user?.id) return unauthorized();
 
-  const favorites = await prisma.favorite.findMany({
-    where: { userId: session.user.id },
-    orderBy: { createdAt: "desc" },
-    select: { trackId: true, createdAt: true },
-  });
+  // The player heart is cosmetic; if the library DB is unavailable, keep the
+  // shell interactive by reporting an empty set instead of failing the poll.
+  const favorites = await prisma.favorite
+    .findMany({
+      where: { userId: session.user.id },
+      orderBy: { createdAt: "desc" },
+      select: { trackId: true, createdAt: true },
+    })
+    .catch((error) => {
+      console.error("[favorites] failed to load", error);
+      return [];
+    });
 
   const tracks = await fetchTracksByIds(favorites.map((f) => f.trackId));
 

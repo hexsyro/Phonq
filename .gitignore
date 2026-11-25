@@ -30,3 +30,8 @@
 
 # editor
 .idea
+
+# local tooling / agent artifacts
+/.impeccable/review/
+/.opencode/
+/.neon

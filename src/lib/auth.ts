@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Email from "next-auth/providers/email";
@@ -7,12 +9,15 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 
 if (!process.env.AUTH_SECRET) {
-  if (process.env.NODE_ENV === "production") {
+  // `next build` runs with NODE_ENV=production but never serves requests, so
+  // keep build logs quiet. At runtime, warn once with the concrete fix.
+  if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
     console.warn(
-      "[auth] WARNING: AUTH_SECRET is not set in production. Using a fallback secret. Please set AUTH_SECRET in your environment variables."
+      "[auth] AUTH_SECRET is not set. Set it with `npx auth secret` before deploying. Using a temporary secret for this process; sessions will be invalidated on restart."
     );
   }
-  process.env.AUTH_SECRET = "fallback-production-secret-please-configure-auth-secret-env";
+  // Never ship a predictable fallback secret — anyone could forge sessions.
+  process.env.AUTH_SECRET = randomBytes(32).toString("base64url");
 }
 
 /**

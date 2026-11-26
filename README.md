@@ -37,7 +37,7 @@ Phonq streams the entire Jamendo catalog (500K+ CC-licensed tracks) with:
 - **Personalized recommendations** — tracks surfaced from your listening history, favorite subgenres and similar artists
 - **Zero ads, zero paywalls** — and legally free downloads where the artist allows
 
-And it's 100% open source under the MIT license. Fork it, audit it, self-host it, or build on it.
+And it's 100% open source under the MIT license. Fork it, audit it, deploy your own Vercel instance, or build on it.
 
 ---
 
@@ -60,10 +60,10 @@ The gallery below is filled with real captures from the App. Drop your own
 | Framework | [Next.js 16](https://nextjs.org) (App Router, Turbopack)          |
 | Language  | TypeScript 5.9                                                    |
 | Styling   | Tailwind CSS 4 (OKLCH phonk-purple theme)                         |
-| Auth      | Auth.js v5 (NextAuth) + Google OAuth 2.0 + email magic links       |
+| Auth      | Auth.js v5 (NextAuth) + Google OAuth 2.0 (only sign-in method)      |
 | Database  | [Neon](https://neon.tech) PostgreSQL via Prisma 7 (driver adapter)|
 | Music     | [Jamendo API](https://developer.jamendo.com) (primary) + ccMixter (keyless CC fallback) — cached in Postgres with a static fallback snapshot |
-| Deploy    | Vercel (serverless, ready) + Docker for self-hosting               |
+| Deploy    | Vercel (serverless) — no self-hosted runtime                        |
 | Testing   | Vitest (unit + API route tests)                                    |
 
 ## Project Structure
@@ -100,21 +100,25 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full technical design.
 
 ## Setup
 
+Phonq runs on Vercel with a Neon database. There is no Docker image or self-hosted runtime.
+
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (local preview only)
 npm install
 
-# 2. Configure environment
-cp .env.example .env
-#   fill in DATABASE_URL, JAMENDO_CLIENT_ID, AUTH_SECRET,
+# 2. Configure environment (local preview uses .env.local)
+cp .env.example .env.local
+#   fill in DATABASE_URL (Neon pooled URL), JAMENDO_CLIENT_ID, AUTH_SECRET,
 #   AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET, NEXT_PUBLIC_APP_URL
 
-# 3. Create the database schema
-npx prisma migrate dev
+# 3. Apply migrations to Neon once
+npm run db:deploy
 
-# 4. Run the dev server
+# 4. Run the local preview
 npm run dev          # → http://localhost:3000
 ```
+
+For deployment, set the same variables in **Vercel → Project → Settings → Environment Variables** instead of a local file.
 
 > **Jamendo client_id**: Phonq cannot ship with a working public key — Jamendo suspends
 > shared test keys. Create your own (free, 2 minutes) at
@@ -132,6 +136,10 @@ npm run dev          # → http://localhost:3000
 > that publish a verifiable Creative Commons license URL and a direct MP3 stream. Each
 > track links its license and uploader attribution, and ccMixter outages never affect the
 > Jamendo catalog health status.
+>
+> **YouTube downloads**: there is no `yt-dlp`/`ffmpeg` download route — Vercel serverless
+> functions cannot rely on host-installed binaries. YouTube tracks play through the
+> IFrame player; Jamendo downloads remain available where the artist allows them.
 
 ## Scripts
 
@@ -139,7 +147,7 @@ npm run dev          # → http://localhost:3000
 | --------------------- | -------------------------------------- |
 | `npm run dev`         | Start the dev server (Turbopack)       |
 | `npm run build`       | Generate Prisma client + production build |
-| `npm run start`       | Serve the production build             |
+| `npm run start`       | Serve the production build locally (Vercel uses `npm run build`) |
 | `npm run lint`        | ESLint                                 |
 | `npm run typecheck`   | `tsc --noEmit`                         |
 | `npm test`            | Run the Vitest suite                   |
@@ -149,31 +157,21 @@ npm run dev          # → http://localhost:3000
 | `npm run db:deploy`   | `prisma migrate deploy`                |
 | `npm run db:studio`   | Open Prisma Studio                     |
 
-## Self-hosting with Docker
-
-The repo ships a `docker-compose.yml` that runs the app with a local Postgres — no
-Neon, no cloud, no cost:
-
-```bash
-cp .env.example .env    # pre-wired to the local Postgres already
-docker compose up --build
-# → http://localhost:3000
-```
-
-The first boot runs the migrations automatically and seeds the schema. See
- [.env.example](.env.example) for every variable.
-
 ## Deploying to Vercel
 
-One-click deploy (prompts for the same env vars documented below):
+One-click deploy (prompts for the required env vars):
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhexsyro%2FPhonq&project-name=phonq&env=DATABASE_URL%2CAUTH_SECRET%2CAUTH_GOOGLE_ID%2CAUTH_GOOGLE_SECRET%2CNEXT_PUBLIC_APP_URL)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhexsyro%2FPhonq&project-name=phonq&env=DATABASE_URL%2CAUTH_SECRET%2CAUTH_GOOGLE_ID%2CAUTH_GOOGLE_SECRET%2CNEXT_PUBLIC_APP_URL%2CJAMENDO_CLIENT_ID)
 
 Or manually:
 
 1. Push this repo to GitHub and import it in Vercel.
-2. Add the same env vars as `.env` in **Project → Settings → Environment Variables**.
-3. Deploy. Run `npx prisma migrate deploy` once (via a Vercel build step or locally) to create the tables.
+2. Add the same env vars as `.env.local` in **Project → Settings → Environment Variables**.
+3. Run `npm run db:deploy` once against the Neon database (from your shell with the
+   Vercel env values, or from a one-off Vercel build step) to create the tables. The
+   `build` script only generates the Prisma client and builds Next.js — it does not
+   migrate automatically.
+4. Deploy. Use a Neon branch per Vercel preview environment if you want isolated data.
 
 ## How this stays free
 
@@ -182,7 +180,7 @@ Phonq runs on free tiers and stays free forever:
 - **Music** — the Jamendo API is free for non-commercial use; direct streams from Jamendo
   and ccMixter are range-forwarded through a same-origin proxy so playback works with CORS.
 - **Database** — Neon's free tier easily covers the catalog cache and user library.
-- **Hosting** — Vercel's free tier (or your own Docker/Postgres box).
+- **Hosting** — Vercel's free tier.
 - **We never sell ads or data.** If you want to keep the lights on and the features coming,
   sponsoring is the best way to help:
 

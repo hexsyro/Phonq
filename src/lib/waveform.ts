@@ -1,7 +1,7 @@
 /**
  * Deterministic, decorative waveform profiles used when a stream can't be
- * inspected by the Web Audio analyser (e.g. a YouTube track whose native
- * `/api/youtube/stream` playback fell back to the cross-origin IFrame engine).
+ * inspected by the Web Audio analyser (e.g. a YouTube track playing in the
+ * cross-origin IFrame engine).
  *
  * These values are a function of the track id only — there is no `Date.now()`
  * or other time dependency — so a given track renders a stable, *per-track*

@@ -61,9 +61,9 @@ export const faqs: Faq[] = [
   },
   {
     category: "Contribution",
-    question: "Can I self-host Phonq?",
+    question: "Can I run my own Phonq deployment?",
     answer:
-      "Absolutely. It's a standard Next.js app — clone the repo, point it at a Neon PostgreSQL database, add your own Jamendo client ID and Google OAuth credentials, and deploy it anywhere (Vercel included).",
+      "Absolutely. It's a standard Next.js app — clone the repo, point it at a Neon PostgreSQL database, add your own Jamendo client ID and Google OAuth credentials, and deploy it as your own Vercel project.",
   },
 ];
 

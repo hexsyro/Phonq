@@ -10,7 +10,7 @@ Browser
    │
    ├─ Public site (App Router) ─── /, /login, /product/*, /resources/*, /company/*, /legal/*
    ├─ Public share/embed ───────── /track/[id], /embed/[id]
-   ├─ Authenticated app ────────── /app/*  (requires Google OAuth or email magic link)
+   ├─ Authenticated app ────────── /app/*  (requires Google OAuth)
    └─ REST API ─────────────────── /api/*, /api/v1/*
             │
             ├─ Catalog layer (src/lib/catalog.ts)
@@ -63,8 +63,8 @@ falling back in a ladder (below).
 `prisma/schema.prisma` uses `@@map` (snake_case tables) and a `prisma-client` generator that
 outputs to `src/generated/prisma`. Tables:
 
-- `users` — from Google OAuth or email magic link (name, email, image)
-- `accounts` / `sessions` / `verification_tokens` — Auth.js standard
+- `users` — from Google OAuth (name, email, image)
+- `accounts` / `sessions` / `verification_tokens` — Auth.js standard tables (`verification_tokens` is unused with Google-only login)
 - `playlists` + `playlist_tracks` — user collections, ordered by `position`
 - `favorites` — liked tracks
 - `listens` — history (one row per user+track, updated with progress)
@@ -107,23 +107,19 @@ server-side only).
 
 ## The player (`player-context.tsx`)
 
-- One `<audio>` element for all tracks, owned by `PlayerProvider` (wrapped in the root layout).
-  Jamendo and ccMixter streams play via the `/api/audio` same-origin proxy; YouTube-sourced tracks play via the
-  `/api/youtube/stream` proxy (`src/lib/youtube-stream.ts` extracts a deciphered audio URL with
-  youtube.js — clients rotate ANDROID_VR → MWEB → WEB, with a yt-dlp `-g` fallback — then streams
-  the bytes back same-origin, forwarding Range requests so seeking works).
-- A `<YouTubeEngine>` (200×200 IFrame Player, `src/components/player/youtube-engine.tsx`) is kept as a
-  fallback only: if streaming fails, `PlayerProvider` flips into fallback mode and the video plays
-  through the IFrame API instead. Its state/time is reported back into the same shared player state,
-  so the UI doesn't care which engine is playing.
+- One `<audio>` element for direct streams, owned by `PlayerProvider` (wrapped in the root layout).
+  Jamendo and ccMixter streams play via the `/api/audio` same-origin proxy.
+- YouTube-sourced tracks always use `<YouTubeEngine>` (200×200 IFrame Player,
+  `src/components/player/youtube-engine.tsx`). Vercel serverless functions cannot host the
+  yt-dlp/ffmpeg binaries a native stream proxy would need, so there is no `/api/youtube/stream`
+  route and no YouTube download route. Its state/time is reported back into the same shared
+  player state, so the UI doesn't care which engine is playing.
 - Queue state: `queue: Track[]`, `queueIndex`, `shuffle`, `repeat` (`off|all|one`).
 - `playTrack(track, queue?)` — plays a track with an optional queue context, so "next" works in any list.
-- **CORS probe**: before wiring the Web Audio analyser, we probe the stream origin once with a
-  ranged request. If the CDN allows CORS, we connect `createMediaElementSource` → `AnalyserNode`
+- **CORS probe**: before wiring the Web Audio analyser, we probe the direct stream origin once with
+  a ranged request. If the CDN allows CORS, we connect `createMediaElementSource` → `AnalyserNode`
   and render a live waveform to a canvas. If not, playback continues with a decorative fallback.
-  Both proxies are same-origin, so YouTube streams feed the analyser just like Jamendo; only the
-  IFrame fallback uses the decorative waveform. A failed stream remounts the `<audio>` element
-  (keyed on fallback mode) so the dead media-source chain can't leak into later tracks.
+  YouTube tracks play in the cross-origin IFrame player, so they always use the decorative waveform.
 - **Media Session**: metadata + play/pause/next/previous handlers are registered so lock-screen
   and notification controls work on mobile.
 - **History**: on `play`, the player POSTs to `/api/me/history` once per track id.
@@ -137,8 +133,6 @@ server-side only).
 | `GET /api/health`              | no   | Uptime check + current catalog provider |
 | `GET /api/audio`               | no   | Range-forwarding proxy for Jamendo/ccMixter direct streams (allowlisted hosts) |
 | `GET /api/youtube/*`           | no   | YouTube resolve / genre-fill / quota + Redis bandwidth status (rate-limited) |
-| `GET /api/youtube/stream`      | no   | Same-origin audio proxy for YouTube tracks: youtube.js/yt-dlp extraction + Range-forwarding stream (rate-limited) |
-| `GET /api/download/:videoId`   | no   | Download a YouTube track as m4a via yt-dlp (rate-limited, catalog-gated) |
 | `GET /api/tracks`              | no   | Search/browse catalog (rate-limited) |
 | `GET /api/radios`              | no   | Genre radios                       |
 | `GET|POST /api/me/favorites`   | yes  | List / add favorites               |

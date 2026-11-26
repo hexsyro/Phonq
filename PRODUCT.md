@@ -20,15 +20,15 @@ The entire catalog is Creative Commons licensed, streamed legally in full, forev
 
 ## Operating Context
 
-Listeners move between a public marketing site and an authenticated app. Core workflows are browsing fresh drops and subgenre strips, tuning into radios, searching tracks/artists/albums/tags/BPM, building playlists and favorites, and controlling a persistent player with a live waveform, queue, shuffle, repeat and volume. Library data syncs across devices after Google OAuth or email magic-link sign-in. Legal downloads are offered where the artist allows.
+Listeners move between a public marketing site and an authenticated app. Core workflows are browsing fresh drops and subgenre strips, tuning into radios, searching tracks/artists/albums/tags/BPM, building playlists and favorites, and controlling a persistent player with a live waveform, queue, shuffle, repeat and volume. Library data syncs across devices after Google OAuth sign-in. Legal downloads are offered where the artist allows.
 
 ## Capabilities and Constraints
 
 - Next.js 16 App Router, React 19, TypeScript 5.9, Tailwind CSS 4 with OKLCH purple tokens.
-- All existing routes and features must keep working; no functionality or content is removed.
+- Existing routes and features stay working except host-binary YouTube downloads, which are removed for Vercel-only operation.
 - Phonq name, logo, product facts and CC licensing claims stay intact and truthful.
 - Catalog comes from Jamendo with Postgres cache and static fallback; YouTube can fill genre gaps.
-- Environment: Neon Postgres via Prisma 7, Upstash Redis, Auth.js v5, Vercel/Docker deploys.
+- Environment: Neon Postgres via Prisma 7, Upstash Redis, Auth.js v5, Vercel serverless only.
 - No paid tiers, ads, or preview-only streams may be introduced.
 
 ## Brand Commitments

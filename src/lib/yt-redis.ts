@@ -24,8 +24,8 @@ import { Redis } from "@upstash/redis";
  * Provider (first match wins):
  *   1. Upstash REST: `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`.
  *   2. In-memory Map shard (single-process dev/test). No TCP support here —
- *      `@upstash/redis` speaks HTTP only. For a local docker redis, front it
- *      with a REST proxy or just let the in-memory shim carry dev.
+ *      `@upstash/redis` speaks HTTP only. Vercel deployments should configure
+ *      Upstash REST; the in-memory shim is only for dev/test.
  *
  * Every method swallows errors and returns a safe default so catalog callers
  * can ignore the failure mode entirely.

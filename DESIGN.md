@@ -91,7 +91,7 @@ Never add a persistent `transform` to the player bar: it would become the contai
 
 ## Accessibility baseline
 
-- Lighthouse on `/` after the upgrade: Accessibility `1.00`, Best Practices `0.96`, SEO `1.00`. The remaining Best Practices deduction is the catalog's degraded-fallback console error when no `JAMENDO_CLIENT_ID` is configured locally.
+- Lighthouse on `/` after the upgrade: Accessibility `1.00`, Best Practices `0.96`, SEO `1.00`. The remaining Best Practices deduction is the catalog's degraded-fallback console error when `JAMENDO_CLIENT_ID` is missing from the Vercel project environment.
 - Global `:focus-visible` fallback covers links, buttons, inputs, summaries and tabindexed elements.
 - Hover-only actions must also appear on `group-focus-within` or `group-focus-visible`.
 - Icon-only controls require `aria-label`.

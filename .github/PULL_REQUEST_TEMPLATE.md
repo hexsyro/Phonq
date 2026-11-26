@@ -15,7 +15,7 @@ Fixes #`<issue-number>` (or "Closes #…"). Delete this line if there's no issue
 - [ ] `npm run typecheck` passes
 - [ ] `npm test` passes (or I added tests for new logic)
 - [ ] The GitHub workflow tests pass (`npm run test:workflow` / `npm run ci` / green CI on this PR)
-- [ ] I tested the change locally (`npm run dev`)
+- [ ] I tested the change on a Vercel preview deployment (`npm run dev` locally is also useful)
 - [ ] Docs are updated if behaviour changed (README / docs / API reference)
 
 ## Screenshots

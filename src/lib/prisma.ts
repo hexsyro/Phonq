@@ -6,7 +6,7 @@ import { PrismaNeon } from "@prisma/adapter-neon";
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 function createPrismaClient(): PrismaClient {
-  const connectionString = process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@localhost:5432/phonq";
+  const connectionString = process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@ep-placeholder-pooler.region.aws.neon.tech/phonq?sslmode=require";
   const adapter = new PrismaNeon({ connectionString });
   return new PrismaClient({ adapter });
 }

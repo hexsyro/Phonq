@@ -65,8 +65,8 @@ export function Waveform({ className }: { className?: string }) {
         analyser.getByteFrequencyData(frequency);
         values = Array.from(frequency);
       } else {
-        // No live analyser data — e.g. a YouTube track whose native stream fell
-        // back to the cross-origin IFrame engine and can't be inspected. Render a
+        // No live analyser data — e.g. a YouTube track in the cross-origin
+        // IFrame engine can't be inspected. Render a
         // stable, per-track decorative profile (deterministic from the track id)
         // that looks like an analyzed waveform instead of an animated placeholder.
         values = decorativeWaveform(trackRef.current?.videoId ?? trackRef.current?.id ?? "");

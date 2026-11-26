@@ -29,12 +29,12 @@ In scope:
 Out of scope:
 
 - The upstream Jamendo API, its CDN, or the music itself
-- Third-party services (Neon, Vercel, Google, Resend)
+- Third-party services (Neon, Vercel, Google)
 
 ## Things we take seriously
 
 - Account or data leaks (favorites, playlists, history, PII)
-- Auth bypasses (Google or email sign-in)
+- Auth bypasses (Google OAuth)
 - Injection or SSRF issues in the API
 - Anything that would let an attacker impersonate the service
 

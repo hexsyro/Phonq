@@ -9,8 +9,8 @@ from a typo fix to a whole feature.
 git clone https://github.com/hexsyro/Phonq
 cd Phonq
 npm install
-cp .env.example .env   # fill in DATABASE_URL, JAMENDO_CLIENT_ID, AUTH_SECRET, AUTH_GOOGLE_*
-npx prisma migrate dev
+cp .env.example .env.local   # fill in Neon DATABASE_URL, JAMENDO_CLIENT_ID, AUTH_SECRET, AUTH_GOOGLE_*
+npx prisma migrate deploy   # apply migrations to Neon once
 npm run dev
 ```
 

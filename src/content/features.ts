@@ -87,7 +87,7 @@ export const features: Feature[] = [
   {
     title: "Open source, MIT",
     description:
-      "The entire platform is MIT-licensed on GitHub. Fork it, self-host it, audit it, or build your own Phonq.",
+      "The entire platform is MIT-licensed on GitHub. Fork it, deploy it on Vercel, audit it, or build your own Phonq.",
     icon: Gift,
     group: "Open source",
   },

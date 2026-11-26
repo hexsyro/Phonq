@@ -34,7 +34,7 @@ If applicable, add screenshots or a screen recording to help explain the problem
 - Device / OS: (e.g. iPhone 13 / iOS 17)
 - Browser: (e.g. Chrome 126, Safari)
 - App version / commit: (e.g. from the footer, or `git rev-parse HEAD`)
-- Self-hosted or phonq.vercel.app?
+- Vercel preview deployment or production (phonq.vercel.app)?
 
 ## Additional context
 

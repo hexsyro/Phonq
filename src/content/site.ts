@@ -35,7 +35,7 @@ export const marketingNav: NavGroup[] = [
     label: "Resources",
     items: [
       { href: "/resources/blog", label: "Blog", description: "Stories, releases and guides" },
-      { href: "/resources/docs", label: "Developer docs", description: "API, architecture and self-hosting" },
+      { href: "/resources/docs", label: "Developer docs", description: "API, architecture and Vercel deployment" },
       { href: "/resources/faq", label: "FAQ", description: "Quick answers to common questions" },
       { href: "/resources/help", label: "Help center", description: "Troubleshooting and support" },
       { href: "/resources/status", label: "Status", description: "Service health and uptime" },

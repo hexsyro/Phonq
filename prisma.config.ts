@@ -10,6 +10,6 @@ export default defineConfig({
   datasource: {
     // prisma generate (run in CI/builds) never connects to the database, so a
     // placeholder is enough when DATABASE_URL isn't present in the environment.
-    url: process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@localhost:5432/phonq",
+    url: process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@ep-placeholder-pooler.region.aws.neon.tech/phonq?sslmode=require",
   },
 });

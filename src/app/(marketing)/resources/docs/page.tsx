@@ -13,8 +13,8 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
 export const metadata: Metadata = {
-  title: "Phonq Documentation — Developer & Self-Hosting Guide",
-  description: "Complete documentation for Phonq: API reference, technical architecture, self-hosting instructions, and development guides for the free music streaming platform.",
+  title: "Phonq Documentation — Developer & Vercel Deployment Guide",
+  description: "Complete documentation for Phonq: API reference, technical architecture, Vercel deployment instructions, and development guides for the free music streaming platform.",
 }
 
 const codeBlocks: { title: string; icon: typeof Server; code: string }[] = [
@@ -23,37 +23,40 @@ const codeBlocks: { title: string; icon: typeof Server; code: string }[] = [
     icon: Wand2,
     code: `1. Create a free account at devportal.jamendo.com
 2. Register a new application (any name)
-3. Copy your client_id into .env:
+3. Copy your client_id into Vercel Environment Variables:
 
 JAMENDO_CLIENT_ID=your_client_id_here`,
   },
   {
     title: "Configure the database",
     icon: Server,
-    code: `# .env
-DATABASE_URL="postgresql://user:pass@your-neon-host/neondb?sslmode=require"
+    code: `# Vercel → Project → Settings → Environment Variables
+DATABASE_URL="postgresql://user:pass@your-neon-pooler/neondb?sslmode=require"
 AUTH_SECRET="$(npx auth secret)"   # or any long random string
 AUTH_GOOGLE_ID="your_google_client_id"
 AUTH_GOOGLE_SECRET="your_google_client_secret"
 
-npx prisma migrate dev
-npx prisma generate`,
+# Apply migrations to Neon once, then deploy
+npm run db:deploy
+npm run build`,
   },
   {
     title: "Optional: YouTube hybrid fill",
     icon: Server,
-    code: `# .env — enables YouTube genre-gap fill (e.g. Brazilian funk)
+    code: `# Vercel env — enables YouTube genre-gap fill (e.g. Brazilian funk)
 YOUTUBE_API_KEY=your_google_cloud_api_key
 
 # Bulk-seed a genre from an uploads/curated playlist (cheap, 1 unit/page):
 npm run sync:youtube -- --playlist=<playlistId> --subgenre=brazilian
 
-# Searches are cached in Postgres, so the 100/day search budget lasts forever.`,
+# Searches are cached in Postgres, so the 100/day search budget lasts forever.
+# YouTube tracks play in the IFrame player (no yt-dlp/ffmpeg on Vercel).`,
   },
   {
-    title: "Run locally",
+    title: "Local preview (optional)",
     icon: Terminal,
-    code: `npm install
+    code: `cp .env.example .env.local
+npm install
 npm run dev
 # → http://localhost:3000
 # API health check:
@@ -63,8 +66,9 @@ curl http://localhost:3000/api/health`,
     title: "Deploy to Vercel",
     icon: Upload,
     code: `1. Push to GitHub and import into Vercel
-2. Add the same env vars in Project → Settings → Environment
-3. Deploy. That's it — the schema auto-migrates with prisma migrate deploy`,
+2. Add the same env vars in Project → Settings → Environment Variables
+3. Run \`npm run db:deploy\` once against Neon
+4. Deploy — build runs \`prisma generate && next build\` (no auto-migration)`,
   },
 ];
 
@@ -92,7 +96,7 @@ export default function DocsPage() {
       <PageHero
         eyebrow="Resources"
         title="Developer docs"
-        description="Phonq is fully open source under the MIT license. Build on it, contribute to it, or run your own instance."
+        description="Phonq is fully open source under the MIT license. Build on it, contribute to it, or deploy your own instance on Vercel."
       />
 
       <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6">

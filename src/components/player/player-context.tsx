@@ -8,7 +8,6 @@ import { useSession } from "next-auth/react";
 import { YouTubeEngine, type YouTubeEngineHandle, type YouTubeEngineState } from "@/components/player/youtube-engine";
 import { proxiedDirectAudioUrl } from "@/lib/audio-stream";
 import type { Track } from "@/lib/jamendo";
-import { mediaErrorName } from "@/lib/waveform";
 import { reorderWithIndex } from "@/lib/utils";
 
 type RepeatMode = "off" | "all" | "one";
@@ -52,23 +51,13 @@ const PlayerContext = React.createContext<PlayerContextValue | null>(null);
 
 const VOLUME_KEY = "phonq:volume";
 
-/** How many times the native YouTube stream is retried before the IFrame
- * fallback. Extraction/upstream blips are common (a slow first byte, a wedged
- * dev server, a one-off 5xx) and would otherwise permanently demote a track to
- * the decorative-animation path. */
-const MAX_STREAM_RETRIES = 2;
-
 /**
  * Resolves the same-origin URL the native `<audio>` element should load for a
- * track. Direct streams from providers that block cross-origin audio (Jamendo,
- * ccMixter) use the CORS-safe `/api/audio` proxy; YouTube-sourced tracks play
- * through the `/api/youtube/stream` proxy. Other URLs pass through untouched.
+ * direct stream. Jamendo/ccMixter use the CORS-safe `/api/audio` proxy. YouTube
+ * tracks are handled by the IFrame engine and never load this element.
  */
 function proxiedAudioUrl(track: Track | null): string {
-  if (track?.source === "youtube") {
-    return track.videoId ? `/api/youtube/stream?videoId=${encodeURIComponent(track.videoId)}` : "";
-  }
-  if (!track?.audioUrl) return "";
+  if (!track || track.source === "youtube" || !track.audioUrl) return "";
   return proxiedDirectAudioUrl(track.audioUrl);
 }
 
@@ -113,8 +102,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queueOpen, setQueueOpen] = React.useState(false);
   const [vizEnabled, setVizEnabled] = React.useState(false);
   const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
-  /** True when a YouTube track's streamed audio failed and we fell back to the IFrame engine. */
-  const [ytFallback, setYtFallback] = React.useState(false);
+  /** Track id whose playback state was last reset (adjusted during render). */
+  const [resetTrackId, setResetTrackId] = React.useState<string | null>(null);
 
   const queueRef = React.useRef(queue);
   const queueIndexRef = React.useRef(queueIndex);
@@ -124,8 +113,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const currentTimeRef = React.useRef(0);
   const durationRef = React.useRef(0);
   const volumeRef = React.useRef(volume);
-  const ytFallbackRef = React.useRef(false);
-  const streamRetryRef = React.useRef(0);
+  const youtubeModeRef = React.useRef(false);
   const preloadAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const preloadedNextRef = React.useRef<{ index: number; url: string; trackId: string } | null>(null);
 
@@ -143,6 +131,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [repeat]);
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
+  const currentTrackId = currentTrack?.id ?? null;
+  const youtubeMode = currentTrack?.source === "youtube";
+
+  // Reset transport state when the active track changes. Doing this during
+  // render (rather than in an effect) avoids a cascading extra render and keeps
+  // the media-loading effect purely about synchronizing external elements.
+  if (resetTrackId !== currentTrackId) {
+    setResetTrackId(currentTrackId);
+    setCurrentTime(0);
+    setDuration(0);
+    setIsLoading(currentTrackId !== null);
+  }
 
   React.useEffect(() => {
     currentTrackRef.current = currentTrack;
@@ -161,8 +161,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [volume]);
 
   React.useEffect(() => {
-    ytFallbackRef.current = ytFallback;
-  }, [ytFallback]);
+    youtubeModeRef.current = youtubeMode;
+  }, [youtubeMode]);
 
   /** Refetches the signed-in user's favorite ids so the player-bar heart stays
    * in sync — on load, when the window regains focus, and whenever the user
@@ -308,13 +308,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const previous = React.useCallback(() => {
-    const audio = audioRef.current;
     const idx = queueIndexRef.current;
     const len = queueRef.current.length;
-    if (audio && audio.currentTime > 3) {
-      audio.currentTime = 0;
-      setCurrentTime(0);
-      return;
+    if (youtubeModeRef.current) {
+      if (currentTimeRef.current > 3) {
+        youtubeRef.current?.seekTo(0);
+        setCurrentTime(0);
+        return;
+      }
+    } else {
+      const audio = audioRef.current;
+      if (audio && audio.currentTime > 3) {
+        audio.currentTime = 0;
+        setCurrentTime(0);
+        return;
+      }
     }
     if (idx > 0) setQueueIndex(idx - 1);
     else if (len > 1) setQueueIndex(len - 1);
@@ -386,7 +394,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const seek = React.useCallback((time: number) => {
-    if (currentTrackRef.current?.source === "youtube" && ytFallbackRef.current) {
+    if (currentTrackRef.current?.source === "youtube" && youtubeModeRef.current) {
       youtubeRef.current?.seekTo(time);
       setCurrentTime(time);
       return;
@@ -422,7 +430,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const togglePlay = React.useCallback(() => {
     const track = currentTrackRef.current;
     if (!track) return;
-    if (track.source === "youtube" && ytFallbackRef.current) {
+    if (track.source === "youtube" && youtubeModeRef.current) {
       if (isPlaying) youtubeRef.current?.pause();
       else youtubeRef.current?.play();
       return;
@@ -438,26 +446,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   /** Load and play whenever the current track changes. */
   React.useEffect(() => {
-    const audio = audioRef.current;
     const track = currentTrack;
-    const isYouTube = track?.source === "youtube";
     if (!track) return;
-    if (!isYouTube && !audio) return;
 
-    // YouTube tracks play through our same-origin stream proxy (which extracts
-    // + deciphers the audio server-side), so the native `<audio>` element feeds
-    // the analyser just like Jamendo. Only if streaming fails do we fall back
-    // to the IFrame engine (see the `error` listener below).
+    // YouTube tracks always use the IFrame engine — Vercel has no host-installed
+    // yt-dlp/ffmpeg binaries, so there is no native stream proxy to fall back to.
+    if (track.source === "youtube") {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      return;
+    }
+
+    const audio = audioRef.current;
+    if (!audio) {
+      queueMicrotask(() => setIsLoading(false));
+      return;
+    }
     const url = proxiedAudioUrl(track);
     pendingUrlRef.current = url;
-    streamRetryRef.current = 0;
-    setCurrentTime(0);
-    setDuration(0);
-    setIsLoading(true);
-    setYtFallback(false);
-
-    if (!url || !audio) {
-      setIsLoading(false);
+    if (!url) {
+      queueMicrotask(() => setIsLoading(false));
       return;
     }
 
@@ -474,10 +486,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [currentTrack, probeCors, ensureVisualizer]);
 
-  /** Warm the connection/cache for the upcoming track so auto-advance starts fast. */
+  /** Warm the connection/cache for the upcoming direct track. */
   React.useEffect(() => {
     const track = currentTrack;
-    if (!track) return;
+    if (!track || track.source === "youtube") return;
     const q = queueRef.current;
     const len = q.length;
     const idx = queueIndexRef.current;
@@ -516,7 +528,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     const audio = audioRef.current;
     if (audio) audio.volume = muted ? 0 : volume;
-  }, [volume, muted, ytFallback]);
+  }, [volume, muted, youtubeMode]);
 
   /** Global keyboard shortcuts. */
   React.useEffect(() => {
@@ -610,50 +622,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       reportHistory();
     };
     const onPause = () => setIsPlaying(false);
-    const onError = (event: Event) => {
-      const track = currentTrackRef.current;
-      if (track?.source !== "youtube" || ytFallbackRef.current) return;
-      const mediaError = (event.currentTarget as HTMLAudioElement | null)?.error;
-      const codeName = mediaErrorName(mediaError?.code ?? null);
-      const message = mediaError?.message ? ` (${mediaError.message})` : "";
-      const detail = `YouTube native stream for ${track.videoId ?? track.id} failed: ${codeName}${message}`;
-
-      if (streamRetryRef.current < MAX_STREAM_RETRIES) {
-        // A transient failure (slow first byte, wedged dev server, one-off 5xx)
-        // shouldn't permanently demote the track to the IFrame animation path.
-        // Retry the native stream a bounded number of times with a short backoff
-        // before falling back.
-        console.warn(`[player] ${detail} — retrying native stream`);
-        streamRetryRef.current += 1;
-        const el = audioRef.current;
-        const url = proxiedAudioUrl(track);
-        if (!el || !url) return;
-        const attempt = streamRetryRef.current;
-        window.setTimeout(() => {
-          if (currentTrackRef.current !== track || ytFallbackRef.current) return;
-          const retryEl = audioRef.current;
-          if (!retryEl) return;
-          setIsLoading(true);
-          retryEl.src = url;
-          retryEl.load();
-          void retryEl.play().catch(() => setIsPlaying(false));
-        }, 300 * attempt);
-        return;
-      }
-      // Streaming failed for good (extraction error, rate limit, upstream
-      // failure) → fall back to the IFrame engine. Clear the analyser wiring
-      // too so the freshly remounted `<audio>` element doesn't inherit a dead
-      // media source chain (see the keyed element below).
-      console.warn(`[player] ${detail} — giving up, falling back to IFrame engine`);
-      setYtFallback(true);
+    const onError = () => {
+      // Direct provider streams can still fail; there is no secondary engine for
+      // them, so just stop the spinner. YouTube tracks never use this element.
+      setIsPlaying(false);
       setIsLoading(false);
-      setVizEnabled(false);
-      analyserRef.current = null;
-      const el = audioRef.current;
-      if (el) {
-        el.removeAttribute("src");
-        el.load();
-      }
     };
     const onEnded = () => {
       if (repeatRef.current === "one") {
@@ -685,7 +658,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.removeEventListener("error", onError);
       audio.removeEventListener("ended", onEnded);
     };
-  }, [next, reportHistory, ytFallback]);
+  }, [next, reportHistory]);
 
   /** State reported by the YouTube IFrame engine → shared player state. */
   const onYouTubeStateChange = React.useCallback((state: YouTubeEngineState) => {
@@ -821,20 +794,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  /** Whether the current track plays through the YouTube IFrame engine. */
-  const isYouTubeTrack = currentTrack?.source === "youtube";
-
   return (
     <PlayerContext.Provider value={value}>
-      {/*
-        The element is keyed on the fallback mode so a YouTube stream failure
-        remounts it fresh: `createMediaElementSource` permanently reroutes an
-        element's output, so the old element can't be reused for later tracks.
-      */}
-      <audio key={ytFallback ? "yt-fallback" : "native"} ref={audioRef} preload="none" className="hidden" />
+      <audio ref={audioRef} preload="none" className="hidden" />
       <YouTubeEngine
         ref={youtubeRef}
-        videoId={ytFallback && isYouTubeTrack ? (currentTrack?.videoId ?? null) : null}
+        videoId={youtubeMode ? (currentTrack?.videoId ?? null) : null}
         volume={volume}
         muted={muted}
         onStateChange={onYouTubeStateChange}

@@ -40,9 +40,9 @@
 
 - [x] Database migrations committed to `prisma/migrations` (`0000_init`).
 - [x] GitHub Actions: lint, typecheck, tests, production build on CI.
-- [x] Self-hosting: `Dockerfile` + `docker-compose.yml` (migrate on boot).
-- [ ] Analytics: privacy-friendly, self-hosted (e.g. Plausible/Umami) — no third-party cookies.
-- [ ] Rate limiting on a shared store (Upstash Redis) for multi-instance deploys.
+- [x] Vercel deployment: Neon env vars + `npm run db:deploy` migration step.
+- [x] Analytics via Vercel Analytics and Speed Insights (already mounted in the root layout).
+- [ ] Rate limiting on a shared store (Upstash Redis) across Vercel serverless functions.
 
 ## Repository / community
 

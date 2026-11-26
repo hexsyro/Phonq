@@ -32,7 +32,7 @@ export function initials(name?: string | null): string {
 }
 
 export function absoluteUrl(path = ""): string {
-  const base = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const base = process.env.NEXT_PUBLIC_APP_URL ?? "https://phonq.vercel.app";
   return new URL(path, base).toString();
 }
 
@@ -146,18 +146,16 @@ interface DownloadableTrack {
   videoId?: string | null;
 }
 
-/** Whether a track offers a download: Jamendo via `downloadUrl`, YouTube via the
- * server-side yt-dlp proxy (`/api/download/:videoId`). */
+/** Whether a track offers a provider-direct download. YouTube tracks never do —
+ * Vercel serverless functions have no host-installed yt-dlp/ffmpeg binaries. */
 export function canDownloadTrack(track: DownloadableTrack): boolean {
-  if (track.source === "youtube") return Boolean(track.videoId);
+  if (track.source === "youtube") return false;
   return Boolean(track.audioDownloadAllowed && track.downloadUrl);
 }
 
-/** Download URL for a track, or null when downloads aren't available. */
+/** Provider-direct download URL, or null when downloads aren't available. */
 export function trackDownloadHref(track: DownloadableTrack): string | null {
-  if (track.source === "youtube" && track.videoId) {
-    return `/api/download/${track.videoId}?title=${encodeURIComponent(track.name || "phonq-track")}`;
-  }
+  if (track.source === "youtube") return null;
   if (track.audioDownloadAllowed && track.downloadUrl) return track.downloadUrl;
   return null;
 }

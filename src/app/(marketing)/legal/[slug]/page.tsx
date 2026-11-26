@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 
 import Link from "next/link";
 
@@ -7,6 +8,31 @@ import { legalDocs } from "@/content/legal";
 
 import { PageHero } from "@/components/marketing/page-hero";
 import { Prose } from "@/components/marketing/prose";
+
+/** Legal copy is plain strings; turn absolute URLs into real, external links. */
+function linkify(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern = /https?:\/\/[^\s]+/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > cursor) nodes.push(text.slice(cursor, match.index));
+    const raw = match[0];
+    const url = raw.replace(/[.,;:!?]+$/, "");
+    nodes.push(
+      <a key={match.index} href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+        {url}
+      </a>,
+    );
+    const trailing = raw.slice(url.length);
+    if (trailing) nodes.push(trailing);
+    cursor = match.index + raw.length;
+  }
+
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return nodes;
+}
 
 interface LegalPageProps {
   params: Promise<{ slug: string }>;
@@ -51,7 +77,7 @@ export default async function LegalPage({ params }: LegalPageProps) {
             <section key={section.heading}>
               <h2 className="pt-6 font-display text-xl font-semibold text-foreground">{section.heading}</h2>
               {section.body.map((paragraph, index) => (
-                <p key={index}>{paragraph}</p>
+                <p key={index}>{linkify(paragraph)}</p>
               ))}
             </section>
           ))}

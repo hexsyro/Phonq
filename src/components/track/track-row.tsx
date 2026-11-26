@@ -10,6 +10,7 @@ import { usePlayer } from "@/components/player/player-context";
 import { AlbumLink } from "@/components/track/album-link";
 import { ArtistLink } from "@/components/track/artist-link";
 import { LikeButton } from "@/components/track/like-button";
+import { SourceBadge } from "@/components/track/source-badge";
 import { cn, canDownloadTrack, formatDuration, getAlbumHref, trackDownloadHref } from "@/lib/utils";
 import type { Track } from "@/lib/jamendo";
 
@@ -115,6 +116,7 @@ export function TrackRow({
         </div>
       </div>
 
+      <SourceBadge track={track} className="shrink-0" />
       {track.bpm ? <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">{track.bpm} BPM</span> : null}
 
       <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground md:inline">

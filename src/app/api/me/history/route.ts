@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-import { touchLastPlayed, upsertSong } from "@/lib/youtube-db";
+import { upsertPlayedSong } from "@/lib/youtube-db";
 
 import { badRequest, ok, unauthorized } from "@/lib/api";
 
@@ -22,10 +22,10 @@ interface YoutubePlaybackMeta {
  * The player calls this once per track (deduped client-side by track id).
  * We store one row per (user, track), updating progress and timestamps.
  *
- * For YouTube tracks the video is upserted into the `songs` catalog on
- * playback (best-effort, fire-and-forget) and its `lastPlayedAt` touched, so a
- * played video survives pruning and always resolves on read-back even when it
- * only ever existed in the Redis hot cache.
+ * For YouTube tracks the video is inserted (or has its playback timestamp
+ * refreshed) in the `songs` catalog, without treating browser-supplied metadata
+ * as an API refresh. `cached_at` therefore still marks the last genuine API
+ * refresh and the 30-day retention window stays honest.
  */
 export async function POST(request: Request) {
   const session = await auth();
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
   // Keep played YouTube videos resolvable (see the comment above).
   const yt = body.trackId.startsWith("yt:") ? body.youtube : undefined;
   if (yt?.videoId) {
-    void upsertSong({
+    void upsertPlayedSong({
       videoId: yt.videoId,
       title: yt.title ?? `Phonq track ${yt.videoId}`,
       artist: yt.artist ?? "Unknown Artist",
@@ -97,8 +97,7 @@ export async function POST(request: Request) {
       embedStatus: true,
       source: "search",
       lastPlayedAt: new Date(),
-    }).catch(() => undefined);
-    void touchLastPlayed(yt.videoId).catch(() => undefined);
+    });
   }
 
   return ok({ recorded: true });

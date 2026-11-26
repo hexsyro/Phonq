@@ -18,20 +18,20 @@ Browser
             │     ├─ ccMixter API ── keyless CC-licensed fallback for still-short pages
             │     ├─ YouTube Data API v3 ── genre-gap fill via IFrame Player
             │     │     ├─ src/lib/youtube.ts ── resolve/search/cache orchestration
-            │     │     ├─ src/lib/youtube-quota.ts ── **single-key quota tracker**
-            │     │     │     • one `YOUTUBE_API_KEY` ≈ 10,000 units/day
-            │     │     │     • `search.list` (100 units) and 1-unit metadata ops share it
-            │     │     │     • per-op unit counters kept in Redis (`quota:youtube:{op}:{date}`)
+            │     │     ├─ src/lib/youtube-quota.ts ── **single-project quota tracker**
+            │     │     │     • one `YOUTUBE_API_KEY` / one GCP project per API client
+            │     │     │     • 10,000 units/day for 1-unit reads (`videos.list`, `playlistItems.list`); no `channels.list` call
+            │     │     │     • separate 100-call/day `search.list` bucket (modelled as 100 internal units); counters in Redis (`quota:youtube:{op}:{date}`), reset midnight PT
             │     │     │     • 403/429 → key charged to limit, app degrades until tomorrow
             │     │     ├─ src/lib/yt-redis.ts ── **Redis accelerator** (Upstash REST)
             │     │     │     • `search:{q}` (24h) + `song:{videoId}` read-through (12h)
-            │     │     │     • negative cache (2h), quota + `ratelimit:{bucket}:{key}` counters
+            │     │     │     • negative cache (2h), quota + `ratelimit:{bucket}:{key}` counters, shared `searchfill:{scope}:{date}:{key}` claims (one live search/day/genre/query across instances)
             │     │     │     • in-process bandwidth meter → `redis_usage_log` (daily)
             │     │     │     • optional: degrades to Postgres when absent, to in-memory in dev
             │     │     └─ src/lib/youtube-db.ts ── Prisma client
-            │     │           • main app DB (shared) OR dedicated Neon `YOUTUBE_DATABASE_URL`
+            │     │           • dedicated Neon `YOUTUBE_DATABASE_URL` required in production (dev/test only: main DB fallback)
             │     │           • `songs` (lean catalog), `api_call_log` + `redis_usage_log` ledgers
-            │     │           • nightly prune job (`scripts/prune-youtube.ts`) trims stale rows
+            │     │           • `scripts/prune-youtube.ts` trims rows unrefreshed >30 days (daily Vercel Cron via `/api/cron/prune-youtube`; manual script available)
             │     ├─ Postgres `cached_tracks` ── cache when upstream fails
             │     └─ Bundled static snapshot ── always-on fallback
             └─ Neon PostgreSQL (via Prisma + @prisma/adapter-neon) ── user data
@@ -40,8 +40,11 @@ Browser
 Jamendo and ccMixter direct streams are range-forwarded through the same-origin `/api/audio`
 proxy so browser playback works despite upstream CORS restrictions; YouTube-sourced tracks
 play through the official IFrame Player API (a 200×200 hidden-but-live element + our custom
-UI on top). Playback therefore survives upstream outages — only the metadata feed degrades,
-falling back in a ladder (below).
+UI on top). Playback is gated behind an explicit disclosure dialog and an HttpOnly consent
+cookie, which the YouTube fill/resolve API routes also check. Settings → Delete YouTube data
+removes YouTube-derived history and any cache rows no longer shared with other users; the same
+cleanup runs on account deletion. Playback therefore survives upstream outages — only the
+metadata feed degrades, falling back in a ladder (below).
 
 ## Folders
 

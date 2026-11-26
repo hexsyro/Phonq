@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/catalog", () => mocks);
 
 import { GET } from "@/app/api/youtube/[action]/route";
+import { YOUTUBE_CONSENT_COOKIE } from "@/lib/youtube-consent";
+
+const consented = (url: string) =>
+  new Request(url, { headers: { Cookie: `${YOUTUBE_CONSENT_COOKIE}=1` } });
 
 const track = {
   id: "yt:dQw4w9WgXcQ",
@@ -74,7 +78,7 @@ describe("GET /api/youtube/:action", () => {
 
   it("returns cached genre-gap fill tracks for a subgenre", async () => {
     mocks.fetchYouTubeFill.mockResolvedValue([track]);
-    const res = await GET(new Request("http://localhost/api/youtube/fill?subgenre=brazilian&limit=5"), {
+    const res = await GET(consented("http://localhost/api/youtube/fill?subgenre=brazilian&limit=5"), {
       params: params("fill"),
     });
     expect(res.status).toBe(200);
@@ -86,20 +90,30 @@ describe("GET /api/youtube/:action", () => {
   });
 
   it("requires a subgenre for fill", async () => {
-    const res = await GET(new Request("http://localhost/api/youtube/fill"), { params: params("fill") });
+    const res = await GET(consented("http://localhost/api/youtube/fill"), { params: params("fill") });
     expect(res.status).toBe(400);
     expect(mocks.fetchYouTubeFill).not.toHaveBeenCalled();
   });
 
   it("clamps fill limit to the allowed range", async () => {
     mocks.fetchYouTubeFill.mockResolvedValue([]);
-    await GET(new Request("http://localhost/api/youtube/fill?subgenre=drift&limit=9999"), { params: params("fill") });
+    await GET(consented("http://localhost/api/youtube/fill?subgenre=drift&limit=9999"), { params: params("fill") });
     expect(mocks.fetchYouTubeFill).toHaveBeenCalledWith("drift", 50);
+  });
+
+  it("requires disclosure consent for live YouTube features", async () => {
+    const res = await GET(new Request("http://localhost/api/youtube/fill?subgenre=brazilian"), {
+      params: params("fill"),
+    });
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.consentRequired).toBe(true);
+    expect(mocks.fetchYouTubeFill).not.toHaveBeenCalled();
   });
 
   it("resolves a song to a YouTube track", async () => {
     mocks.resolveYouTubeForTrack.mockResolvedValue(track);
-    const res = await GET(new Request("http://localhost/api/youtube/resolve?name=Never%20Gonna&artist=Rick"), {
+    const res = await GET(consented("http://localhost/api/youtube/resolve?name=Never%20Gonna&artist=Rick"), {
       params: params("resolve"),
     });
     expect(res.status).toBe(200);
@@ -112,7 +126,7 @@ describe("GET /api/youtube/:action", () => {
   });
 
   it("requires a name for resolve", async () => {
-    const res = await GET(new Request("http://localhost/api/youtube/resolve?artist=Rick"), { params: params("resolve") });
+    const res = await GET(consented("http://localhost/api/youtube/resolve?artist=Rick"), { params: params("resolve") });
     expect(res.status).toBe(400);
     expect(mocks.resolveYouTubeForTrack).not.toHaveBeenCalled();
   });

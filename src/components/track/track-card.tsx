@@ -10,6 +10,7 @@ import { usePlayer } from "@/components/player/player-context";
 import { AlbumLink } from "@/components/track/album-link";
 import { ArtistLink } from "@/components/track/artist-link";
 import { LikeButton } from "@/components/track/like-button";
+import { SourceBadge } from "@/components/track/source-badge";
 import { Badge } from "@/components/ui/badge";
 import { cn, canDownloadTrack, formatDuration, getAlbumHref, trackDownloadHref } from "@/lib/utils";
 import type { Track } from "@/lib/jamendo";
@@ -118,6 +119,7 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
             {track.name}
           </p>
           <ArtistLink artistId={track.artistId} artistName={track.artistName} className="block min-h-6 truncate py-0.5 text-xs leading-5 text-muted-foreground" />
+          <SourceBadge track={track} className="mt-1" />
           {getAlbumHref(track.albumId) ? (
             <AlbumLink albumId={track.albumId} albumName={track.albumName} className="block min-h-6 truncate py-0.5 text-xs leading-5 text-muted-foreground/70" />
           ) : null}

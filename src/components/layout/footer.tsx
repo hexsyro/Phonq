@@ -16,8 +16,8 @@ export function Footer() {
            <div className="w-64 flex-shrink-0 mr-auto">
              <Logo />
              <p className="mt-4 max-w-sm text-sm text-muted-foreground">
-               Phonq is a free, open-source music streaming platform for the phonk community. Every
-               track is Creative Commons licensed and streamed legally via the Jamendo API.
+               Phonq is a free, open-source music streaming platform for the phonk community. Most
+               tracks are Creative Commons via Jamendo; a small number play through YouTube&apos;s official player.
              </p>
              <div className="mt-5 flex items-center gap-2">
                <a

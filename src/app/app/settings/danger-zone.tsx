@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { signOut } from "next-auth/react";
 
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { AlertTriangle, MonitorPlay, Trash2 } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ export function DangerZone() {
   const [busy, setBusy] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [youtubeBusy, setYoutubeBusy] = React.useState(false);
+  const [youtubeError, setYoutubeError] = React.useState<string | null>(null);
 
   async function deleteData() {
     if (busy) return;
@@ -29,6 +31,24 @@ export function DangerZone() {
     } catch {
       setError("Couldn't delete your data. Please try again.");
       setBusy(false);
+    }
+  }
+
+  async function deleteYouTubeData() {
+    if (youtubeBusy) return;
+    setYoutubeBusy(true);
+    setYoutubeError(null);
+    try {
+      const res = await fetch("/api/me/youtube-data", { method: "DELETE" });
+      if (!res.ok) {
+        setYoutubeError("Couldn't delete your YouTube data. Please try again.");
+        setYoutubeBusy(false);
+        return;
+      }
+      window.location.reload();
+    } catch {
+      setYoutubeError("Couldn't delete your YouTube data. Please try again.");
+      setYoutubeBusy(false);
     }
   }
 
@@ -68,6 +88,18 @@ export function DangerZone() {
           Delete my data
         </Button>
       )}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border-strong pt-4">
+        <Button size="sm" variant="outline" onClick={() => void deleteYouTubeData()} disabled={youtubeBusy}>
+          <MonitorPlay className="size-4" />
+          {youtubeBusy ? "Deleting…" : "Delete YouTube data"}
+        </Button>
+        <span className="max-w-lg text-xs text-muted-foreground">
+          Removes YouTube-sourced history and any cached metadata only you needed. This also withdraws the
+          YouTube playback disclosure on this device.
+        </span>
+      </div>
+      {youtubeError && <p className="mt-2 text-sm text-destructive">{youtubeError}</p>}
     </Card>
   );
 }

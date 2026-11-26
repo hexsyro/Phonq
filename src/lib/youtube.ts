@@ -14,6 +14,7 @@ import {
 } from "@/lib/youtube-quota";
 import {
   findGeneralSongs,
+  generalUnitsUsedToday,
   findSongByVideoId,
   findSongsByGenre,
   findSongsByIds,
@@ -22,6 +23,7 @@ import {
   searchSongFuzzy,
   thumbnailFor,
   touchLastPlayed,
+  today as youtubeToday,
   unitsUsedToday,
   upsertSong,
   type SongInput,
@@ -36,10 +38,11 @@ import {
  *
  * Stack:
  *
- *   Layer 1 — single-key quota tracker (`youtube-quota`). `search.list` (100
- *     units) and cheap 1-unit ops share one 10,000-unit/day budget. Usage is
- *     metered in Redis (`quota:youtube:{op}:{date}`, 24h TTL); a key rejected by
- *     YouTube is charged to its limit so the app degrades instead of retrying.
+ *   Layer 1 — single-project quota tracker (`youtube-quota`). 1-unit reads draw
+ *     from 10,000 units/day; `search.list` has its own 100-call/day bucket and is
+ *     modelled internally as 100 units to keep one counter. Usage is metered in
+ *     Redis (`quota:youtube:{op}:{date}`, 24h TTL); a key rejected by YouTube is
+ *     charged to its limit so the app degrades instead of retrying.
  *
  *   Layer 2 — Redis accelerator (`yt-redis`). `search:{query} → videoId` cache
  *     (24h), a `song:{videoId}` metadata read-through (12h), and `neg:{query}`
@@ -58,7 +61,7 @@ import {
 
 export const YOUTUBE_BASE_URL = "https://www.googleapis.com/youtube/v3";
 
-/** `search.list` costs 100 units; `videos.list` / `playlistItems.list` cost 1. */
+/** Internal model of a search call (matches YouTube's separate 100/day bucket). */
 export const SEARCH_UNITS = 100;
 /** `videoCategoryId=10` is Music; strips non-music uploads at the query level. */
 export const VIDEO_CATEGORY_MUSIC = "10";
@@ -189,6 +192,35 @@ function markSearch(key: string): boolean {
   return true;
 }
 
+const LIVE_FILL_TTL_SECONDS = 24 * 60 * 60;
+const SEARCH_DEDUPE_TTL_SECONDS = 60;
+const sharedClaimFallback = new Map<string, number>();
+
+/**
+ * Claim a shared live-search slot. With Upstash configured, `SET NX EX` spans
+ * every serverless instance — a process-local map alone lets 10 warm lambdas
+ * spend the same search 10 times. When Redis is configured but offline we fail
+ * closed (cached/DB results only) rather than degrade open and burn quota.
+ * Local dev/test without Redis keeps the process-local fallback.
+ */
+async function claimSharedSlot(scope: "song" | "genre" | "query", key: string, ttlSec: number): Promise<boolean> {
+  const normalized = key.trim().toLowerCase();
+  if (!normalized) return false;
+  const claimKey = `searchfill:${scope}:${youtubeToday()}:${normalized}`;
+
+  if (ytRedis.configured) {
+    if (!ytRedis.isOnline()) return false;
+    return ytRedis.claimOnce(claimKey, ttlSec);
+  }
+
+  const now = Date.now();
+  const last = sharedClaimFallback.get(claimKey) ?? 0;
+  if (now - last < ttlSec * 1000) return false;
+  if (sharedClaimFallback.size >= 1024) pruneOlderThan(sharedClaimFallback, ttlSec * 1000);
+  sharedClaimFallback.set(claimKey, now);
+  return true;
+}
+
 export interface YouTubeVideo {
   videoId: string;
   title: string;
@@ -207,8 +239,12 @@ export interface YouTubeVideo {
 }
 
 export interface YouTubeQuotaStatus {
-  /** Units spent today (all endpoints, single key). */
+  /** Legacy alias for `internalUnitsUsed`; do not compare with `dailyLimit`. */
   unitsUsed: number;
+  /** General-pool units spent today (videos.list / playlistItems.list). */
+  generalUnitsUsed: number;
+  /** Sum of the two independent buckets in the internal accounting model. */
+  internalUnitsUsed: number;
   /** `search.list` calls made today. */
   searches: number;
   /** Remaining search budget for today (0 when exhausted). */
@@ -344,62 +380,6 @@ function winnerQuality(score: number): number {
 }
 
 /* ------------------------------------------------------------------ */
-/* Per-channel stats                                                   */
-/* ------------------------------------------------------------------ */
-
-interface ChannelStats {
-  customUrl?: string;
-  country?: string;
-  subscriberCount: number;
-  viewCount: number;
-}
-
-interface ChannelItem {
-  id?: string;
-  snippet?: { customUrl?: string; country?: string };
-  statistics?: { subscriberCount?: string; viewCount?: string };
-}
-
-interface ChannelResponse {
-  items?: ChannelItem[];
-}
-
-async function channelStats(ids: string[]): Promise<Map<string, ChannelStats>> {
-  const unique = [...new Set(ids.filter(Boolean))];
-  const out = new Map<string, ChannelStats>();
-  if (unique.length === 0) return out;
-  for (let i = 0; i < unique.length; i += 50) {
-    const chunk = unique.slice(i, i + 50);
-    const data = await ytGet<ChannelResponse>("channels", { part: "snippet,statistics", id: chunk.join(",") }, "playback");
-    for (const item of data?.items ?? []) {
-      if (!item.id) continue;
-      const subscriberCount = Number(item.statistics?.subscriberCount) || 0;
-      const viewCount = Number(item.statistics?.viewCount) || 0;
-      out.set(item.id, {
-        customUrl: item.snippet?.customUrl,
-        country: item.snippet?.country,
-        subscriberCount,
-        viewCount,
-      });
-    }
-  }
-  return out;
-}
-
-/** +10 when the uploader looks like an official artist: real subscriber count
- * with a sane subscriber→view ratio, ideally with branding handles set. */
-function channelReputationScore(channel: ChannelStats | null | undefined): number {
-  if (!channel) return 0;
-  const { subscriberCount, viewCount } = channel;
-  const saneRatio = viewCount === 0 || viewCount / Math.max(subscriberCount, 1) < 1000;
-  let score = 0;
-  if (subscriberCount >= 50 && saneRatio) score += 10;
-  if (channel.customUrl) score += 1;
-  if (channel.country) score += 1;
-  return score;
-}
-
-/* ------------------------------------------------------------------ */
 /* Candidate scoring                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -431,16 +411,16 @@ interface RankedVideo extends YouTubeVideo {
  *    Title contains the artist name        +15
  *    Duration inside the sane range        +20
  *    Has music topicCategories             +10
- *    Channel sub/view ratio looks official  +10
  *
- * Candidates that can't plausibly be the requested song (no title/channel
- * match for the artist or song) are dropped first; winners are ranked by
- * score, ties broken by VEVO/official branding and a thumbnail.
+ * No `channels.list` call is made: the branded-channel tiebreaker it used to
+ * provide was worth at most 2 points and cost a separate API request every
+ * search. Candidates that can't plausibly be the requested song (no
+ * title/channel match for the artist or song) are dropped first; winners are
+ * ranked by score, ties broken by VEVO/official branding and a thumbnail.
  */
 function rankCandidates(
   items: SearchItem[],
   metas: YouTubeVideo[],
-  channels: Map<string, ChannelStats>,
   songTitle: string,
   artistName: string,
   subgenre?: string,
@@ -473,7 +453,6 @@ function rankCandidates(
     if (artist && nTitle.includes(artist)) score += 15;
     if (durationInRange(meta.duration, subgenre)) score += 20;
     if (hasMusicTopic(meta.topicCategories)) score += 10;
-    score += channelReputationScore(channels.get(meta.channelId ?? ""));
 
     // Stability tiebreakers.
     if (/vevo/i.test(channelTitle)) score += 2;
@@ -646,17 +625,17 @@ async function persistSong(video: YouTubeVideo, qualityScore: number): Promise<v
 /* ------------------------------------------------------------------ */
 
 /** Outcome of a live search, so callers can distinguish "searched, nothing
- * good found" (negative-cache it) from "the API/pool failed" (retry later). */
+ * good found" (negative-cache it) from "the API failed" (retry later). */
 export type SongSearchOutcome =
   | { kind: "hit"; video: YouTubeVideo }
   | { kind: "miss" }
   | { kind: "error" };
 
 /**
- * Run a real `search.list` call (100 units) for a song, rank the candidates
+ * Run a real `search.list` call (one of 100/day) for a song, rank the candidates
  * via the layered scoring pipeline (videoCategoryId=10 already applied at the
- * query), and cache the winner. The caller is responsible for the per-process
- * 60s dedupe guard (`markSearch`) so a burst doesn't double-spend.
+ * query), and cache the winner. The caller claims a shared 60s slot first, so
+ * a burst across serverless instances doesn't double-spend.
  */
 async function searchAndCache(
   songTitle: string,
@@ -714,8 +693,7 @@ async function searchAndCache(
   });
   if (allMetas.length === 0) return { kind: "miss" };
 
-  const channels = await channelStats([...new Set(allMetas.map((m) => m.channelId).filter((x): x is string => Boolean(x)))]);
-  const ranked = rankCandidates(items, allMetas, channels, songTitle, artistName, subgenre);
+  const ranked = rankCandidates(items, allMetas, songTitle, artistName, subgenre);
   const best = ranked[0];
   if (!best) return { kind: "miss" };
 
@@ -745,13 +723,12 @@ async function searchAndCache(
  *      `song:{videoId}` read-through cache (12h) → metadata without touching
  *      Postgres. Cold song entries fall back to the `songs` row and re-warm.
  *   2. Postgres trigram match on `songs` (artist/title `gin_trgm`).
- *   3. `search.list` via `reserveQuota('search')` — 100 units, budget
+ *   3. `search.list` via `reserveQuota('search')` — one of 100 calls/day, budget
  *      gated, winner persisted + cached so the next lookup is a free read.
  *
  * A negative cache (`neg:`) holds known-bad queries for 2h so a missing song is
- * never re-searched. Quota exhaustion falls through to the Postgres fuzzy match
- * (and the query is effectively queued for the next nightly seed); the function
- * never throws.
+ * never re-searched. The cache/DB ladder works even with no API key or after
+ * quota exhaustion — only step 3 needs a key. The function never throws.
  */
 export async function resolveSongVideo(
   songTitle: string,
@@ -759,7 +736,6 @@ export async function resolveSongVideo(
   subgenre?: string,
 ): Promise<YouTubeVideo | null> {
   if (!songTitle.trim()) return null;
-  if (!hasYouTubeKey()) return null;
 
   const songKey = normalizeKey(songTitle);
   const artistKey = normalizeKey(artistName);
@@ -796,8 +772,11 @@ export async function resolveSongVideo(
     return song;
   }
 
-  // 3. Live search via the pool (per-process dedupe guards bursts).
+  // 3. Live search — the only step that needs an API key. Shared Redis claim
+  //    (60s) plus the in-process guard stop warm instances double-spending.
+  if (!hasYouTubeKey() || !runtimeFillEnabled()) return null;
   const dedupeKey = `${songKey}|${artistKey}`;
+  if (!(await claimSharedSlot("song", dedupeKey, SEARCH_DEDUPE_TTL_SECONDS))) return null;
   if (!markSearch(dedupeKey)) return null;
 
   const outcome = await searchAndCache(songTitle, artistName, subgenre);
@@ -820,36 +799,20 @@ export async function resolveSongVideo(
 /* Runtime genre-gap fill (on-demand, budget-gated)                    */
 /* ------------------------------------------------------------------ */
 
-/** Per-process throttle so a burst of page renders doesn't re-search the same
- * genre within a day, and the winners are persisted for free reads. */
-const genreFillAt: Map<string, number> = new Map();
-const GENRE_FILL_DEDUPE_MS = 24 * 60 * 60 * 1000;
-
 /** Opt out of live searches with `YOUTUBE_RUNTIME_FILL=0`; on by default. */
 export function runtimeFillEnabled(): boolean {
   const value = (process.env.YOUTUBE_RUNTIME_FILL ?? "1").toLowerCase();
   return !["0", "false", "off", "no"].includes(value);
 }
 
-/** Drop entries older than `maxAgeMs` once the map is large, so these
- * long-lived process-local throttles don't grow without bound. */
+/** Drop entries older than `maxAgeMs` once the map is large, so the local
+ * fallback throttles used in dev/test don't grow without bound. */
 function pruneOlderThan(map: Map<string, number>, maxAgeMs: number): void {
   if (map.size < 1024) return;
   const now = Date.now();
   for (const [key, at] of map) {
     if (now - at >= maxAgeMs) map.delete(key);
   }
-}
-
-function genreFillDue(subgenre: string): boolean {
-  const now = Date.now();
-  const last = genreFillAt.get(subgenre) ?? 0;
-  return now - last >= GENRE_FILL_DEDUPE_MS;
-}
-
-function markGenreFill(subgenre: string): void {
-  pruneOlderThan(genreFillAt, GENRE_FILL_DEDUPE_MS);
-  genreFillAt.set(subgenre, Date.now());
 }
 
 /** Skip low-quality "lyrics" results (no audio of their own). */
@@ -876,11 +839,10 @@ function genreCandidateScore(item: SearchItem): number {
 /**
  * Search YouTube live for a subgenre's tracks (e.g. "Brazilian Funk phonk") to
  * top up a genre that Jamendo's CC catalog can't fill — no manual seeding
- * required. Each genre is searched at most once per day (per process) and the
- * spend is capped by the daily key quota; winners are persisted so later
- * page loads are free DB reads. Lyrics videos and non-embeddable/short/long
- * items are dropped; the best candidates return as `YouTubeVideo`s tagged with
- * the subgenre.
+ * required. Each genre is claimed at most once per PT day across all serverless
+ * instances; winners are persisted to the YouTube DB so later page loads are
+ * free reads. Lyrics videos and non-embeddable/short/long items are dropped;
+ * the best candidates return as `YouTubeVideo`s tagged with the subgenre.
  */
 export async function fetchGenreVideos(
   subgenre: string,
@@ -888,15 +850,10 @@ export async function fetchGenreVideos(
   limit = 12,
 ): Promise<YouTubeVideo[]> {
   if (!hasYouTubeKey() || !runtimeFillEnabled() || limit <= 0) return [];
-  if (queries.length === 0 || !genreFillDue(subgenre)) return [];
+  if (queries.length === 0 || !(await claimSharedSlot("genre", subgenre, LIVE_FILL_TTL_SECONDS))) return [];
 
   const found: YouTubeVideo[] = [];
   const seenIds = new Set<string>();
-  // Whether at least one live search call actually executed (API responded, not
-  // just an empty candidate filter). Used to gate the daily throttle below:
-  // an empty-but-real result means "searched, nothing good" and must not
-  // re-burn 100 units on the next page render.
-  let searchedLive = false;
 
   for (const query of queries.slice(0, 3)) {
     if (found.length >= limit) break;
@@ -914,7 +871,6 @@ export async function fetchGenreVideos(
       "search",
     );
     if (!data?.items) continue;
-    searchedLive = true;
 
     const candidates = data.items
       .filter((item) => {
@@ -950,40 +906,22 @@ export async function fetchGenreVideos(
     }
   }
 
-  // Mark the daily throttle whenever a live search actually ran — even if every
-  // candidate was dropped as junk/short/non-embeddable. Otherwise an empty
-  // genre re-spends the search budget on every page render.
-  if (searchedLive) markGenreFill(subgenre);
   return found.slice(0, limit);
-}
-
-/** Per-process throttle so a burst of identical search queries doesn't re-run
- * the same 100-unit search within a day. */
-const queryFillAt: Map<string, number> = new Map();
-
-function queryFillDue(key: string): boolean {
-  const now = Date.now();
-  const last = queryFillAt.get(key) ?? 0;
-  return now - last >= GENRE_FILL_DEDUPE_MS;
-}
-
-function markQueryFill(key: string): void {
-  pruneOlderThan(queryFillAt, GENRE_FILL_DEDUPE_MS);
-  queryFillAt.set(key, Date.now());
 }
 
 /**
  * Search YouTube live for an arbitrary user-provided query (e.g. "Brodyaga
  * Funk") that Jamendo's CC catalog can't match. Budget-gated like the genre
- * fill: at most once per day per query (per process), capped by the daily key
- * quota, winners persisted so later lookups are free DB reads. Results are
- * ranked by the same quality heuristic as genre fill (Topic/official uploads
- * first), with lyrics and non-embeddable/short/long items dropped.
+ * fill: claimed at most once per PT day per query across all serverless
+ * instances, capped by the daily key quota, winners persisted to the YouTube DB
+ * so later lookups are free reads. Results are ranked by the same quality
+ * heuristic as genre fill (Topic/official uploads first), with lyrics and
+ * non-embeddable/short/long items dropped.
  */
 export async function fetchQueryVideos(query: string, limit = 12, subgenre?: string): Promise<YouTubeVideo[]> {
   const q = query.trim();
   if (!hasYouTubeKey() || !runtimeFillEnabled() || limit <= 0 || !q) return [];
-  if (!queryFillDue(q.toLowerCase())) return [];
+  if (!(await claimSharedSlot("query", q, LIVE_FILL_TTL_SECONDS))) return [];
 
   const data = await ytGet<SearchResponse>(
     "search",
@@ -998,10 +936,6 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
     "search",
   );
   if (!data?.items) return [];
-  // The daily throttle must engage whenever a live search actually executed —
-  // even if every candidate was dropped — otherwise an empty result re-spends
-  // the search budget on every identical request.
-  markQueryFill(q.toLowerCase());
 
   const seenIds = new Set<string>();
   const candidates = data.items
@@ -1042,7 +976,7 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
 
 /**
  * Backfill a genre by paging an uploads/curated playlist with `playlistItems.list`
- * (1 unit per 50 items) instead of `search.list` (100 units each). Bulk-seeds
+ * (1 unit per 50 items) instead of `search.list` (100 calls/day). Bulk-seeds
  * the `songs` catalog for a genre without burning the search budget — the cheap
  * ops draw from the same single-key daily quota.
  */
@@ -1170,7 +1104,9 @@ export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
   try {
     const quota = await getQuotaStatus();
     return {
-      unitsUsed: quota.unitsUsed,
+      unitsUsed: quota.internalUnitsUsed,
+      generalUnitsUsed: quota.generalUnitsUsed,
+      internalUnitsUsed: quota.internalUnitsUsed,
       searches: quota.searches,
       searchesRemaining: quota.searchesRemaining,
       budget: quota.searchBudget,
@@ -1190,12 +1126,17 @@ export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
     };
   } catch {
     // Redis unavailable — fall back to the Postgres call log.
-    const unitsUsed = await unitsUsedToday();
-    const searches = Math.round(unitsUsed / UNIT_COST.search);
+    const [internalUnitsUsed, generalUnitsUsed] = await Promise.all([
+      unitsUsedToday(),
+      generalUnitsUsedToday(),
+    ]);
+    const searches = Math.round((internalUnitsUsed - generalUnitsUsed) / UNIT_COST.search);
     const limit = dailyQuotaLimit();
     const budget = Math.floor(limit / UNIT_COST.search);
     return {
-      unitsUsed,
+      unitsUsed: internalUnitsUsed,
+      generalUnitsUsed,
+      internalUnitsUsed,
       searches,
       searchesRemaining: Math.max(0, budget - searches),
       budget,

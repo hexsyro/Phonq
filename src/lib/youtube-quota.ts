@@ -6,10 +6,17 @@ import ytRedis from "@/lib/yt-redis";
 /**
  * Single-key YouTube Data API quota tracker.
  *
- * Phonq uses one Google Cloud API key from `YOUTUBE_API_KEY`. The free tier
- * provides ~10,000 units/day: `search.list` costs 100 units, while batched
- * `videos.list` / `playlistItems.list` / `channels.list` calls cost 1 unit.
- * Counters are kept in Redis with a 24h TTL (`quota:youtube:{op}:{date}`) and
+ * Phonq uses one Google Cloud API project/key from `YOUTUBE_API_KEY` — one client
+ * must have exactly one project (Developer Policies III.D.1.c). YouTube grants
+ * a 10,000-unit/day general pool (Phonq only spends it on `videos.list` and
+ * `playlistItems.list`), plus separate buckets of 100 `search.list` calls and
+ * 100 `videos.insert` calls per day.
+ *
+ * Internally a search is charged as 100 units against `YOUTUBE_DAILY_QUOTA`,
+ * which reproduces the 100 searches/day default and keeps the existing
+ * single-counter design. After a quota increase, set `YOUTUBE_DAILY_QUOTA` to
+ * 100 x the approved daily search calls so both buckets stay in sync.
+ * Counters live in Redis with a 24h TTL (`quota:youtube:{op}:{date}`) and are
  * mirrored to `api_call_log` for burn-rate visibility.
  *
  * There is no key pool or rotation. A key rejected with 403/429 is charged to
@@ -19,7 +26,8 @@ import ytRedis from "@/lib/yt-redis";
 
 export type OpType = "search" | "playback";
 
-/** YouTube API quota cost per operation type (units). */
+/** Internal quota cost per operation. `search` is modelled as 100 "units" to
+ * mirror YouTube's separate 100-call/day search bucket (see module doc). */
 export const UNIT_COST: Record<OpType, number> = {
   search: 100,
   playback: 1,
@@ -69,9 +77,11 @@ export async function reserveQuota(op: OpType): Promise<string | null> {
   if (!key) return null;
   const cost = UNIT_COST[op];
   const limit = dailyQuotaLimit();
-  const margin = Math.max(0, Math.floor(limit * 0.02));
+  // No safety margin: with the documented 100:1 ratio the internal limit is
+  // already conservative. A 2% margin used to stop at 98 searches while the
+  // status endpoint still advertised 100, which made the two disagree.
   const used = await usage(op);
-  if (used + cost > limit - margin) return null;
+  if (used + cost > limit) return null;
   await ytRedis.incrCounter(counterKey(op), cost, COUNTER_TTL_SECONDS);
   return key;
 }
@@ -99,28 +109,42 @@ export async function recordUsage(op: OpType, units: number, endpoint: string): 
 
 export interface QuotaStatus {
   configured: boolean;
+  /** Configured general-unit ceiling (also drives the legacy internal model). */
   dailyLimit: number;
-  unitsUsed: number;
+  /** General (videos.list / playlistItems.list) units used today. */
+  generalUnitsUsed: number;
+  /** Search units used today in the legacy 100-units-per-search model. */
   searchUsed: number;
+  /** General units used today, retained as an alias for existing dashboards. */
   playbackUsed: number;
+  /** Sum of the two independent buckets; not comparable to dailyLimit. */
+  internalUnitsUsed: number;
   searches: number;
   searchBudget: number;
   searchesRemaining: number;
 }
 
-/** Today's single-key quota snapshot for GET /api/youtube/quota. */
+/**
+ * Today's single-key quota snapshot for GET /api/youtube/quota.
+ *
+ * YouTube exposes independent buckets. `generalUnitsUsed` reports only the
+ * general pool; `internalUnitsUsed` is kept for legacy dashboards that sum the
+ * two counters, but must not be compared with `dailyLimit`.
+ */
 export async function getQuotaStatus(): Promise<QuotaStatus> {
   const [searchUsed, playbackUsed] = await Promise.all([usage("search"), usage("playback")]);
   const limit = dailyQuotaLimit();
   const searchBudget = Math.floor(limit / UNIT_COST.search);
+  const searches = Math.round(searchUsed / UNIT_COST.search);
   return {
     configured: hasYouTubeKey(),
     dailyLimit: limit,
-    unitsUsed: searchUsed + playbackUsed,
+    generalUnitsUsed: playbackUsed,
     searchUsed,
     playbackUsed,
-    searches: Math.round(searchUsed / UNIT_COST.search),
+    internalUnitsUsed: searchUsed + playbackUsed,
+    searches,
     searchBudget,
-    searchesRemaining: Math.max(0, Math.floor((limit - searchUsed) / UNIT_COST.search)),
+    searchesRemaining: Math.max(0, searchBudget - searches),
   };
 }

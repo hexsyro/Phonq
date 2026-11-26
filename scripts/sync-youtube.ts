@@ -1,6 +1,7 @@
 /**
  * Bulk-seeds the YouTube catalog for a genre gap using `playlistItems.list`
- * (1 unit per 50 items) instead of `search.list` (100 units each).
+ * (1 unit per 50 items, from the 10,000-unit daily pool) instead of spending
+ * `search.list` calls from the separate 100-call/day bucket.
  *
  * Requires a working `YOUTUBE_API_KEY` and a reachable `DATABASE_URL` /
  * `YOUTUBE_DATABASE_URL`:

@@ -80,6 +80,27 @@ describe("single-key YouTube quota", () => {
     expect(await quota.usage("playback")).toBe(5000);
   });
 
+  it("allows the full 100 searches at the default quota", async () => {
+    const quota = await loadQuota({ YOUTUBE_API_KEY: "solo-key" });
+    for (let i = 0; i < 100; i += 1) {
+      expect(await quota.reserveQuota("search")).toBe("solo-key");
+    }
+    expect(await quota.reserveQuota("search")).toBeNull();
+    const status = await quota.getQuotaStatus();
+    expect(status.searches).toBe(100);
+    expect(status.searchBudget).toBe(100);
+    expect(status.searchesRemaining).toBe(0);
+  });
+
+  it("keeps general units separate from the legacy internal total", async () => {
+    const quota = await loadQuota({ YOUTUBE_API_KEY: "solo-key" });
+    await quota.reserveQuota("search");
+    await quota.reserveQuota("playback");
+    const status = await quota.getQuotaStatus();
+    expect(status.generalUnitsUsed).toBe(1);
+    expect(status.internalUnitsUsed).toBe(101);
+  });
+
   it("records API calls without a project id", async () => {
     const quota = await loadQuota({ YOUTUBE_API_KEY: "solo-key" });
 

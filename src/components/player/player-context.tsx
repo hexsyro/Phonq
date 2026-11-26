@@ -5,6 +5,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 
+import { YouTubeConsentDialog } from "@/components/player/youtube-consent-dialog";
 import { YouTubeEngine, type YouTubeEngineHandle, type YouTubeEngineState } from "@/components/player/youtube-engine";
 import { proxiedDirectAudioUrl } from "@/lib/audio-stream";
 import type { Track } from "@/lib/jamendo";
@@ -104,6 +105,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
   /** Track id whose playback state was last reset (adjusted during render). */
   const [resetTrackId, setResetTrackId] = React.useState<string | null>(null);
+  /** YouTube playback stays locked until the disclosure is explicitly accepted. */
+  const [youtubeConsent, setYoutubeConsent] = React.useState(false);
+  const [consentOpen, setConsentOpen] = React.useState(false);
+  const youtubeConsentRef = React.useRef(false);
+  const pendingPlayRef = React.useRef<(() => void) | null>(null);
 
   const queueRef = React.useRef(queue);
   const queueIndexRef = React.useRef(queueIndex);
@@ -132,7 +138,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const currentTrackId = currentTrack?.id ?? null;
-  const youtubeMode = currentTrack?.source === "youtube";
+  const youtubeMode = currentTrack?.source === "youtube" && youtubeConsent;
 
   // Reset transport state when the active track changes. Doing this during
   // render (rather than in an effect) avoids a cascading extra render and keeps
@@ -190,6 +196,54 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", refresh);
     };
   }, [sessionStatus, pathname]);
+
+  /** Load the server-side acceptance cookie once on mount. */
+  React.useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/youtube/consent", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { accepted?: boolean } | null) => {
+        if (cancelled || !data?.accepted) return;
+        youtubeConsentRef.current = true;
+        // Keep the refs in sync before React re-renders so an immediate click
+        // can't fall through to the empty <audio> element for a YouTube track.
+        youtubeModeRef.current = currentTrackRef.current?.source === "youtube";
+        setYoutubeConsent(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Queue a playback action behind the disclosure dialog when needed. */
+  const withYouTubeConsent = React.useCallback((action: () => void) => {
+    if (youtubeConsentRef.current) {
+      action();
+      return;
+    }
+    pendingPlayRef.current = action;
+    setConsentOpen(true);
+  }, []);
+
+  const cancelConsent = React.useCallback(() => {
+    pendingPlayRef.current = null;
+    setConsentOpen(false);
+  }, []);
+
+  const acceptConsent = React.useCallback(async () => {
+    const res = await fetch("/api/youtube/consent", { method: "POST" });
+    if (!res.ok) throw new Error("Could not save consent");
+    youtubeConsentRef.current = true;
+    // The pending action runs before React commits the state update, so set the
+    // mode ref here too; otherwise the first play would target the audio tag.
+    youtubeModeRef.current = currentTrackRef.current?.source === "youtube";
+    setYoutubeConsent(true);
+    setConsentOpen(false);
+    const pending = pendingPlayRef.current;
+    pendingPlayRef.current = null;
+    pending?.();
+  }, []);
 
   const setFavorite = React.useCallback((trackId: string, liked: boolean) => {
     setFavoriteIds((prev) => {
@@ -303,9 +357,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
       return;
     }
-    preloadedNextRef.current = null;
-    setQueueIndex(idx);
-  }, []);
+    const commit = () => {
+      preloadedNextRef.current = null;
+      setQueueIndex(idx);
+    };
+    if (q[idx]?.source === "youtube") withYouTubeConsent(commit);
+    else commit();
+  }, [withYouTubeConsent]);
 
   const previous = React.useCallback(() => {
     const idx = queueIndexRef.current;
@@ -324,15 +382,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
     }
-    if (idx > 0) setQueueIndex(idx - 1);
-    else if (len > 1) setQueueIndex(len - 1);
-  }, []);
+    const target = idx > 0 ? idx - 1 : len > 1 ? len - 1 : -1;
+    if (target < 0) return;
+    const commit = () => setQueueIndex(target);
+    if (queueRef.current[target]?.source === "youtube") withYouTubeConsent(commit);
+    else commit();
+  }, [withYouTubeConsent]);
 
-  const playQueue = React.useCallback((tracks: Track[], startIndex = 0) => {
+  const applyPlayQueue = React.useCallback((tracks: Track[], startIndex = 0) => {
     if (tracks.length === 0) return;
     setQueue(tracks);
     setQueueIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)));
   }, []);
+
+  const playQueue = React.useCallback(
+    (tracks: Track[], startIndex = 0) => {
+      if (tracks.length === 0) return;
+      const commit = () => applyPlayQueue(tracks, startIndex);
+      if (tracks.some((track) => track.source === "youtube")) withYouTubeConsent(commit);
+      else commit();
+    },
+    [applyPlayQueue, withYouTubeConsent],
+  );
 
   const playTrack = React.useCallback(
     (track: Track, contextQueue?: Track[]) => {
@@ -346,11 +417,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [playQueue],
   );
 
-  const jumpTo = React.useCallback((index: number) => {
-    const q = queueRef.current;
-    if (index < 0 || index >= q.length) return;
-    setQueueIndex(index);
-  }, []);
+  const jumpTo = React.useCallback(
+    (index: number) => {
+      const q = queueRef.current;
+      if (index < 0 || index >= q.length) return;
+      const commit = () => setQueueIndex(index);
+      if (q[index]?.source === "youtube") withYouTubeConsent(commit);
+      else commit();
+    },
+    [withYouTubeConsent],
+  );
 
   const removeFromQueue = React.useCallback((index: number) => {
     const q = queueRef.current;
@@ -431,8 +507,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const track = currentTrackRef.current;
     if (!track) return;
     if (track.source === "youtube" && youtubeModeRef.current) {
-      if (isPlaying) youtubeRef.current?.pause();
-      else youtubeRef.current?.play();
+      const toggle = () => {
+        if (isPlaying) youtubeRef.current?.pause();
+        else youtubeRef.current?.play();
+      };
+      withYouTubeConsent(toggle);
       return;
     }
     const audio = audioRef.current;
@@ -442,7 +521,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       audio.pause();
     }
-  }, [isPlaying]);
+  }, [isPlaying, withYouTubeConsent]);
 
   /** Load and play whenever the current track changes. */
   React.useEffect(() => {
@@ -805,6 +884,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         onStateChange={onYouTubeStateChange}
         onEnded={onYouTubeEnded}
       />
+      {consentOpen ? <YouTubeConsentDialog onCancel={cancelConsent} onAccept={acceptConsent} /> : null}
       {children}
     </PlayerContext.Provider>
   );

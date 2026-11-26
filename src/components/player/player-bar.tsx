@@ -33,6 +33,7 @@ import { Waveform } from "@/components/player/waveform";
 import { AddToPlaylistButton } from "@/components/track/add-to-playlist";
 import { LikeButton } from "@/components/track/like-button";
 import { ShareModal } from "@/components/track/share-modal";
+import { SourceBadge } from "@/components/track/source-badge";
 import { useDropdownMenu, DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Slider } from "@/components/ui/slider";
 import { cn, canDownloadTrack, formatDuration, trackDownloadHref } from "@/lib/utils";
@@ -265,6 +266,7 @@ export function PlayerBar() {
               <p className={cn("truncate text-xs text-muted-foreground transition-all duration-150", isCrossfading ? "translate-y-2 opacity-0" : "translate-y-0 opacity-100")}>{activeTrack?.artistName ?? currentTrack.artistName}</p>
               {incomingTrack ? <p className="absolute inset-0 truncate text-xs text-muted-foreground transition-all duration-150 translate-y-0 opacity-100">{incomingTrack.artistName}</p> : null}
             </div>
+            <SourceBadge track={currentTrack} className="mt-0.5" />
           </div>
           {/* Desktop: inline action buttons */}
           <div className="hidden items-center gap-1 sm:flex">

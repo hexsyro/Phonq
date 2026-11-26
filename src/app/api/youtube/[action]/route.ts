@@ -1,4 +1,5 @@
 import { fetchYouTubeFill, getYouTubeQuota, resolveYouTubeForTrack } from "@/lib/catalog";
+import { hasYouTubeConsent } from "@/lib/youtube-consent";
 
 import { notFound, ok } from "@/lib/api";
 import { checkRateLimit, ipKey } from "@/lib/rate-limit";
@@ -24,6 +25,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
 
   const url = new URL(request.url);
   const { action } = await params;
+
+  // Live YouTube features require explicit acceptance of the Privacy Policy and
+  // YouTube disclosures. The quota/status endpoint stays public for diagnostics.
+  if ((action === "fill" || action === "resolve") && !hasYouTubeConsent(request)) {
+    return Response.json(
+      { error: "Accept the YouTube disclosure before using YouTube-sourced tracks", consentRequired: true },
+      { status: 403 },
+    );
+  }
 
   if (action === "quota") {
     return ok({ quota: await getYouTubeQuota() });

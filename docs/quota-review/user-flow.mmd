@@ -1,0 +1,27 @@
+flowchart TD
+    subgraph Lookup["Genre-gap lookup flow"]
+        A["Listener searches / opens a phonk radio"] --> B{"Redis search:{query} hit?"}
+        B -->|yes| V["videoId from cache"]
+        B -->|no| C{"Postgres trigram match?"}
+        C -->|yes| V
+        C -->|no| D{"search.list budget left?"}
+        D -->|no| F["Fallback: Jamendo / cached catalog<br/>no live search, no 403 retry loop"]
+        D -->|yes| E["search.list<br/>1 of 100 calls/day"]
+        E --> R["Rank candidates<br/>title / topic / duration only<br/>no subscriber or view-derived score"]
+        R --> V
+        V --> Q{"YouTube disclosure accepted?"}
+        Q -->|no| G["Show consent dialog<br/>no IFrame until accepted"]
+        Q -->|yes| M{"song metadata cached?"}
+        M -->|yes| P["Play via official YouTube IFrame<br/>track labeled as YouTube"]
+        M -->|no| N["videos.list batched up to 50 IDs<br/>1 unit from 10,000/day pool"]
+        N --> P
+        P --> H["Record listen in Phonq history"]
+    end
+
+    subgraph Retention["Data lifecycle"]
+        S["Stored YouTube metadata"] --> T{"refreshed in last 30 days?"}
+        T -->|no| U["Daily cron prune deletes row"]
+        T -->|yes| S
+        X["User requests deletion / deletes account"] --> Y["Delete YouTube history + unshared metadata immediately"]
+        Z["User revokes Google access"] --> W["Settings / contact request<br/>delete associated data within 7 days"]
+    end

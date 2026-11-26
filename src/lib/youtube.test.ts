@@ -17,6 +17,7 @@ const redisMock = vi.hoisted(() => ({
     cacheGet: vi.fn(async (_key: string): Promise<unknown> => null),
     cacheSet: vi.fn(async (_k: string, _v: unknown) => undefined),
     cacheDel: vi.fn(async (_k: string) => undefined),
+    claimOnce: vi.fn(async (_k: string, _ttl: number) => true),
     readCounter: vi.fn(async (_k: string) => 0),
     incrCounter: vi.fn(async (_k: string, amount: number) => amount),
     ping: vi.fn(async () => "PONG"),
@@ -40,6 +41,7 @@ const dbMock = vi.hoisted(() => ({
   findSongsByIds: vi.fn(async () => []),
   touchLastPlayed: vi.fn(async () => {}),
   unitsUsedToday: vi.fn(async () => 0),
+  generalUnitsUsedToday: vi.fn(async () => 0),
   recordApiCall: vi.fn(async () => {}),
   recordBandwidth: vi.fn(async () => {}),
   redisUsageToday: vi.fn(async () => null),
@@ -524,6 +526,29 @@ describe("resolveSongVideo", () => {
     expect(quotaMock.reserveQuota).not.toHaveBeenCalled();
     expect(dbMock.searchSongFuzzy).not.toHaveBeenCalled();
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
+  });
+
+  it("serves a cached DB song without any API key", async () => {
+    quotaMock.hasYouTubeKey.mockReturnValue(false);
+    redisMock.ytRedis.cacheGet.mockImplementation(async (k: string) =>
+      k.startsWith("search:") ? "cached123" : null,
+    );
+    dbMock.findSongByVideoId.mockResolvedValue({
+      videoId: "cached123",
+      title: "Envolver",
+      artistName: "Anitta",
+      duration: 200,
+      thumbnail: "https://i.ytimg.com/vi/cached123/hqdefault.jpg",
+      channelId: "c1",
+      channelTitle: "Anitta - Topic",
+      embeddable: true,
+      subgenre: "brazilian",
+      source: "search",
+    });
+
+    const video = await resolveSongVideo("Envolver", "Anitta", "brazilian");
+    expect(video?.videoId).toBe("cached123");
+    expect(quotaMock.reserveQuota).not.toHaveBeenCalled();
   });
 
   it("falls through to a live search on a cold cache and caches the winner", async () => {

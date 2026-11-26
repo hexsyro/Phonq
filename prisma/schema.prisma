@@ -171,11 +171,12 @@ model CachedTrack {
   @@map("cached_tracks")
 }
 
-/// YouTube lookup cache. Search results (search.list, 100 units) are stored
-/// permanently so a song's video mapping survives across users — once a song
-/// has been searched by anyone, later lookups only need a cheap videos.list
-/// (1 unit) to refresh metadata. Also stores playlist/channel-seeded items
-/// (playlistItems.list, 1 unit) for bulk backfilling genre gaps.
+/// YouTube lookup cache. Search results (search.list, one of 100 calls/day in its
+/// own bucket) are stored so a song's video mapping survives across users — once
+/// a song has been searched by anyone, later lookups only need a cheap videos.list
+/// (1 unit from the 10,000-unit daily pool) to refresh metadata. Rows are pruned
+/// within 30 days to comply with YouTube's data-storage policy. Also stores
+/// playlist/channel-seeded items (playlistItems.list, 1 unit) for genre gaps.
 model YouTubeVideo {
   videoId      String                @id
   title        String
@@ -199,8 +200,8 @@ model YouTubeVideo {
 }
 
 /// song_title + artist → video_id resolution cache. The DB-first lookup skips
-/// search.list entirely on cache hits, turning the 100-search/day cap into
-/// effectively unlimited plays once the catalog is seeded.
+/// search.list entirely on cache hits, so the 100-search/day cap is only spent
+/// on genuinely new songs once the catalog is seeded.
 model YouTubeVideoMapping {
   id        String       @id @default(cuid())
   videoId   String
@@ -219,9 +220,10 @@ model YouTubeVideoMapping {
 }
 
 /// Rolling daily YouTube API quota ledger (units). Kept for backward-compatible
-/// status reporting; per-project, per-operation usage is now tracked in Redis
-/// by `youtube-pool.ts` so the 10-project quota pool is shared across
-/// instances. This row is still maintained as a durable, cross-instance roll-up.
+/// status reporting; per-operation usage is tracked in Redis by
+/// `youtube-quota.ts`. There is exactly one GCP project/key for this API client —
+/// extra projects must never be created to multiply quota. This row is a durable,
+/// cross-instance roll-up of today's spend.
 model YouTubeQuota {
   id        Int    @id @default(1)
   /// Calendar date (YYYY-MM-DD) the ledger covers.

@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
-  upsertSong: vi.fn(async () => {}),
-  touchLastPlayed: vi.fn(async () => {}),
+  upsertPlayedSong: vi.fn(async () => {}),
   listenFindFirst: vi.fn(),
   listenUpdate: vi.fn(),
   listenCreate: vi.fn(),
@@ -11,8 +10,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/youtube-db", () => ({
-  upsertSong: mocks.upsertSong,
-  touchLastPlayed: mocks.touchLastPlayed,
+  upsertPlayedSong: mocks.upsertPlayedSong,
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -62,11 +60,10 @@ describe("POST /api/me/history", () => {
     expect(mocks.listenCreate).toHaveBeenCalledWith({
       data: { userId: USER_ID, trackId: "12345", progress: 0, completed: false },
     });
-    expect(mocks.upsertSong).not.toHaveBeenCalled();
-    expect(mocks.touchLastPlayed).not.toHaveBeenCalled();
+    expect(mocks.upsertPlayedSong).not.toHaveBeenCalled();
   });
 
-  it("upserts the YouTube video into the songs catalog on playback", async () => {
+  it("records YouTube playback without a metadata refresh", async () => {
     const res = await POST(
       params({
         trackId: "yt:dQw4w9WgXcQ",
@@ -85,7 +82,7 @@ describe("POST /api/me/history", () => {
     expect(mocks.listenCreate).toHaveBeenCalledWith({
       data: { userId: USER_ID, trackId: "yt:dQw4w9WgXcQ", progress: 0, completed: false },
     });
-    expect(mocks.upsertSong).toHaveBeenCalledWith(
+    expect(mocks.upsertPlayedSong).toHaveBeenCalledWith(
       expect.objectContaining({
         videoId: "dQw4w9WgXcQ",
         title: "Never Gonna Give You Up",
@@ -94,7 +91,6 @@ describe("POST /api/me/history", () => {
         lastPlayedAt: expect.any(Date),
       }),
     );
-    expect(mocks.touchLastPlayed).toHaveBeenCalledWith("dQw4w9WgXcQ");
   });
 
   it("updates an existing listen instead of creating a duplicate", async () => {

@@ -15,7 +15,7 @@ export const legalDocs: LegalDoc[] = [
   {
     slug: "privacy",
     title: "Privacy Policy",
-    updated: "August 6, 2026",
+    updated: "November 26, 2026",
     intro:
       "Phonq is built on a simple belief: free music shouldn't cost your privacy. This policy explains exactly what data we collect, why, and what you can do about it.",
     sections: [
@@ -26,40 +26,53 @@ export const legalDocs: LegalDoc[] = [
           "When you use the contact form, Google Forms receives your message and the email address on your Google account. Phonq does not store contact-form submissions.",
           "When you use Phonq, we store your favorites, playlists and listening history. This data powers the core features of the platform and is tied to your account.",
           "We collect minimal technical logs (IP address, browser, pages visited) for security and to diagnose errors. We do not sell this data to anyone.",
+          "When a genre is missing from our licensed catalog, we ask the YouTube Data API for public video metadata (the search terms you typed, video IDs, titles, channel names, durations and thumbnails). We never ask for your YouTube password or for private YouTube account data.",
         ],
       },
       {
         heading: "What we never do",
         body: [
           "We do not show ads. We do not sell your data. We do not track you across the web. We do not use third-party analytics cookies to build a profile of you.",
-          "The only cookies we set are the authentication cookie (so you stay signed in) and the theme preference stored locally in your browser.",
+          "The only cookies we set are the authentication cookie (so you stay signed in) and a disclosure-acceptance cookie after you explicitly opt in to YouTube-sourced playback. The theme preference is stored locally in your browser.",
         ],
       },
       {
         heading: "Music streaming data",
         body: [
-          "Streaming is handled by Jamendo, the music catalog provider. When you play a track, your browser fetches the audio from Jamendo's CDN. Jamendo's own privacy policy applies to those requests.",
-          "We store a record of which tracks you played so your history works, but this data is only associated with your account and is never shared publicly.",
+          "Most tracks stream from Jamendo, our licensed catalog provider. Your browser fetches the audio from Jamendo's CDN, and Jamendo's own privacy policy applies to those requests.",
+          "Some phonk subgenres are only available as YouTube videos. For those tracks we use the YouTube Data API to look up public metadata, and playback happens inside YouTube's official IFrame player. We do not download, copy, cache or host YouTube audio or video.",
+          "We store a record of which tracks you played so your history works, but this data is only associated with your account and is never shared publicly. YouTube-sourced tracks are labeled as such in the interface.",
+        ],
+      },
+      {
+        heading: "YouTube API Services",
+        body: [
+          "Phonq uses YouTube API Services to fill gaps in our licensed catalog for niche phonk subgenres. Our use of YouTube API Services includes complying with YouTube's Developer Policies and Terms of Service.",
+          "The data we receive is limited to public video metadata used to resolve a track and display it. We do not request YouTube scopes that would let us read your private YouTube data, and we never store your YouTube login credentials.",
+          "We may share the metadata we receive with our own database and cache (hosted on Neon and Upstash) to serve repeat lookups. We do not sell it, and we do not combine YouTube search results with results from other providers into a single 'YouTube results' list.",
+          "Google's Privacy Policy applies to YouTube's own handling of data: https://www.google.com/policies/privacy. YouTube's Terms of Service are available at https://www.youtube.com/t/terms.",
+          "Stored YouTube metadata is kept only as long as needed and is refreshed or deleted within 30 calendar days. YouTube playback is opt-in: we ask for your acceptance before the first YouTube-sourced track plays. If you revoke Phonq's access from your Google security settings at https://security.google.com/settings/security/permissions, use Settings → Delete YouTube data (or the contact form) and we will delete the associated data within 7 calendar days of your request.",
         ],
       },
       {
         heading: "Your rights",
         body: [
           "You can export or permanently delete all of your data from the Settings page at any time. Deleting your account removes your favorites, playlists, history and profile data from our database.",
+          "You can delete stored YouTube metadata associated with you at any time from Settings → Delete YouTube data; we complete the deletion immediately and cache eviction follows within 24 hours. Deleting data on Phonq does not affect data stored by YouTube — to manage that, use YouTube's own tools.",
           "You can also withdraw Google access to Phonq at any time from your Google account security settings.",
         ],
       },
       {
         heading: "Data retention",
         body: [
-          "We keep your data for as long as your account exists. If an account is inactive for 24 months, we may contact you first, then delete the account data.",
-          "Technical logs are automatically deleted after 30 days.",
+          "We keep your account data for as long as your account exists. If an account is inactive for 24 months, we may contact you first, then delete the account data.",
+          "Technical logs are automatically deleted after 30 days. YouTube metadata we store is refreshed or deleted within 30 days, as required by YouTube's Developer Policies.",
         ],
       },
       {
         heading: "Contact",
         body: [
-          "Questions about this policy? Use the contact form at /company/contact. We review every message.",
+          "Questions or complaints about this policy, including our use of YouTube API data? Use the contact form at /company/contact or email hexsyro@gmail.com. We review every message.",
         ],
       },
     ],
@@ -67,14 +80,15 @@ export const legalDocs: LegalDoc[] = [
   {
     slug: "terms",
     title: "Terms of Service",
-    updated: "August 6, 2026",
+    updated: "November 26, 2026",
     intro:
       "Welcome to Phonq. By using the platform you agree to these terms. They're short, fair, and written in plain language.",
     sections: [
       {
         heading: "Use of the service",
         body: [
-          "Phonq provides a free streaming platform for Creative Commons music. You may use it for personal, non-commercial listening and, where a track's license permits, for your own projects with attribution.",
+          "Phonq provides a free streaming platform for Creative Commons music, with a small number of phonk tracks sourced from YouTube. You may use it for personal, non-commercial listening and, where a track's license permits, for your own projects with attribution.",
+          "By using Phonq you agree to YouTube's Terms of Service at https://www.youtube.com/t/terms when you use YouTube-sourced features. Those features are provided through YouTube's embedded player and remain subject to YouTube's policies.",
           "You must not attempt to reverse-engineer, scrape or bulk-download the catalog, abuse the API, or interfere with the service for other users.",
         ],
       },
@@ -88,7 +102,8 @@ export const legalDocs: LegalDoc[] = [
       {
         heading: "Music licensing",
         body: [
-          "All music on Phonq is Creative Commons licensed by its artists. Phonq does not own this music. Respect the license shown on each track, including any attribution requirements.",
+          "Jamendo-sourced tracks on Phonq are Creative Commons licensed by their artists. Phonq does not own this music. Respect the license shown on each track, including any attribution requirements.",
+          "YouTube-sourced tracks are played through YouTube's official IFrame player and remain the property of their respective rights holders. Phonq does not host, copy or grant any rights to that content, and it may not be downloaded or republished through Phonq.",
           "Downloading a track is only permitted where the artist has enabled downloads. Republishing, reselling or claiming ownership of a track is not permitted unless the license explicitly allows it.",
         ],
       },
@@ -116,7 +131,7 @@ export const legalDocs: LegalDoc[] = [
   {
     slug: "cookies",
     title: "Cookie Policy",
-    updated: "August 6, 2026",
+    updated: "November 26, 2026",
     intro:
       "Phonq keeps cookies to the absolute minimum. This page lists every cookie we set and what it does.",
     sections: [
@@ -137,6 +152,7 @@ export const legalDocs: LegalDoc[] = [
         heading: "Third-party cookies",
         body: [
           "Phonq sets no third-party advertising or analytics cookies. Streaming requests to Jamendo's CDN are governed by Jamendo's own policies.",
+          "YouTube-sourced tracks play inside YouTube's IFrame player, which may set cookies under Google's Privacy Policy: https://www.google.com/policies/privacy. Phonq does not control those cookies.",
         ],
       },
       {
@@ -150,7 +166,7 @@ export const legalDocs: LegalDoc[] = [
   {
     slug: "license",
     title: "Licenses",
-    updated: "August 6, 2026",
+    updated: "November 26, 2026",
     intro:
       "Phonq is free and open source. This page collects the licenses for the platform's own code and for the music we stream.",
     sections: [
@@ -165,8 +181,9 @@ export const legalDocs: LegalDoc[] = [
       {
         heading: "Music license",
         body: [
-          "All music streamed on Phonq is licensed under Creative Commons by the artists who publish it on Jamendo. The specific license for each track is shown on the track and may be one of several CC variants (e.g. CC BY, CC BY-SA, CC BY-NC).",
-          "Phonq does not own this music and cannot grant additional rights beyond the license the artist has chosen.",
+          "Jamendo-sourced music on Phonq is licensed under Creative Commons by the artists who publish it there. The specific license for each track is shown on the track and may be one of several CC variants (e.g. CC BY, CC BY-SA, CC BY-NC).",
+          "A small number of phonk tracks are sourced from YouTube and played through YouTube's official IFrame player. Those tracks are not Creative Commons licensed by Phonq; they remain under the rights chosen by their owners and are subject to YouTube's Terms of Service at https://www.youtube.com/t/terms.",
+          "Phonq does not own this music and cannot grant additional rights beyond what the artist or platform allows.",
         ],
       },
       {
@@ -186,15 +203,15 @@ export const legalDocs: LegalDoc[] = [
   {
     slug: "dmca",
     title: "DMCA / Copyright",
-    updated: "August 6, 2026",
+    updated: "November 26, 2026",
     intro:
-      "Phonq streams only Creative Commons music from licensed sources. This page explains how copyright matters are handled.",
+      "Phonq streams Creative Commons music from Jamendo and a small number of YouTube videos through YouTube's official player. This page explains how copyright matters are handled.",
     sections: [
       {
         heading: "Our approach",
         body: [
-          "Phonq does not host music files. All audio is streamed from Jamendo, whose artists have explicitly published their work under Creative Commons licenses.",
-          "Because we operate on a licensed catalog, we don't expect takedown requests. If you believe content is nonetheless infringing, you can still contact us and we'll take it seriously.",
+          "Phonq does not host music files. Most audio is streamed from Jamendo, whose artists have explicitly published their work under Creative Commons licenses. YouTube-sourced tracks are streamed by YouTube's own embedded player and are not copied or hosted by Phonq.",
+          "Because we operate on licensed sources, we don't expect takedown requests. If you believe content is nonetheless infringing, you can still contact us and we'll take it seriously.",
         ],
       },
       {

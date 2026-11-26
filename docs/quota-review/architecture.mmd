@@ -1,0 +1,23 @@
+flowchart TD
+    Browser["Browser: public site, /app player, /api routes"]
+    Catalog["Catalog layer (src/lib/catalog.ts)<br/>resilient fallback ladder"]
+    Jamendo["Jamendo API<br/>licensed direct audio<br/>no YouTube quota"]
+    Proxy["/api/audio range proxy<br/>Jamendo + ccMixter only"]
+    YTAPI["YouTube Data API v3<br/>search.list: separate 100 calls/day bucket<br/>videos.list / playlistItems.list:<br/>1 unit each from 10,000 units/day<br/>no channels.list call"]
+    Quota["youtube-quota.ts<br/>one GCP project + one key<br/>Redis counters, midnight PT reset"]
+    Redis["Upstash Redis<br/>search 24h / song 12h / neg 2h<br/>+ quota counters + shared daily fill claims"]
+    DB["Dedicated Neon Postgres (required in prod)<br/>songs, api_call_log, redis_usage_log<br/>metadata refreshed or deleted within 30 days"]
+    IFrame["YouTube IFrame Player<br/>official embed, no download route"]
+    Stats["No derived metrics<br/>no channels.list call or subscriber/view scoring"]
+
+    Browser --> Catalog
+    Catalog -->|primary: CC tracks| Jamendo
+    Jamendo --> Proxy --> Browser
+    Catalog -->|genre gap: metadata only| YTAPI
+    YTAPI -->|videoId + public metadata| Catalog
+    Quota -.->|reserve before call| YTAPI
+    Redis <--> Catalog
+    DB <--> Catalog
+    Stats -.-> Catalog
+    Catalog -->|YouTube-sourced track| IFrame
+    IFrame --> Browser

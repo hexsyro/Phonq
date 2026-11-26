@@ -323,6 +323,21 @@ export class YtRedis {
     }, undefined);
   }
 
+  /**
+   * Atomically claim a shared once-per-window key (`SET NX EX`). Only one
+   * caller receives `true`, so separate serverless instances cannot each spend
+   * the same live `search.list` budget. Returns `false` when Redis is offline
+   * and no shared claim can be made — callers must fail closed.
+   */
+  async claimOnce(key: string, ttlSec: number): Promise<boolean> {
+    return this.safe(async (r) => {
+      this.stats.ops += 1;
+      this.stats.writeBytes += key.length + 1;
+      const claimed = await r.setString(key, "1", { ex: ttlSec, nx: true });
+      return claimed === "OK";
+    }, false);
+  }
+
   /* ---- Numeric counters: single-key quota budget + rate limiting ---- */
 
   async readCounter(key: string): Promise<number> {

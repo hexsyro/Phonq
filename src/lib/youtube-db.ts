@@ -12,9 +12,10 @@ import type { YouTubeVideo } from "@/lib/youtube";
  * Layer 3 holds the *real* catalog: a lean `songs` table (no thumbnail URLs, no
  * raw API dumps) and an `api_call_log` for burn-rate visibility. It lives in a
  * dedicated Neon DB (`YOUTUBE_DATABASE_URL`) to isolate the catalog from user
- * data — a runaway nightly seed can't touch `users`/`playlists`/`favorites`.
- * When that URL is absent we transparently fall back to the main app DB, so the
- * architecture is purely opt-in and existing one-DB deploys keep working.
+ * data — a runaway seed job can't touch `users`/`playlists`/`favorites`.
+ * Production requires that URL; only local dev/test may fall back to the main
+ * app DB. Next.js build-time rendering is also allowed to use the fallback so
+ * static generation does not need a live catalog connection.
  *
  * The client is the same generated Prisma client (the schema is identical),
  * just a second instance pointed at the dedicated connection string when one
@@ -22,6 +23,8 @@ import type { YouTubeVideo } from "@/lib/youtube";
  */
 
 const YT_DB_URL = process.env.YOUTUBE_DATABASE_URL;
+const IS_PRODUCTION_RUNTIME =
+  process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build";
 
 type DbOrMock = PrismaClient;
 
@@ -29,8 +32,13 @@ const globalForYtDb = globalThis as unknown as { __phonqYtDb?: PrismaClient };
 
 function createYtDb(): PrismaClient {
   if (!YT_DB_URL) {
-    // No dedicated catalog DB configured → reuse the shared app DB. The same
-    // schema (with the `songs` + `api_call_log` tables) backs it.
+    if (IS_PRODUCTION_RUNTIME) {
+      throw new Error(
+        "[yt-db] YOUTUBE_DATABASE_URL is required in production. Configure a dedicated Neon DB and migrate it with `DATABASE_URL=<youtube-url> npm run db:deploy`.",
+      );
+    }
+    // Local dev/test (and Next.js static generation) may reuse the shared app
+    // DB. The same schema (with `songs` + `api_call_log`) backs it.
     return prisma as DbOrMock;
   }
   const adapter = new PrismaNeon({ connectionString: YT_DB_URL });
@@ -44,8 +52,18 @@ if (process.env.NODE_ENV !== "production") {
 
 export const hasDedicatedCatalogDb = Boolean(YT_DB_URL);
 
+/**
+ * YouTube's quota resets at midnight Pacific Time, not UTC. All YouTube daily
+ * keys/ledgers use this date so a rejected key is not kept "exhausted" for the
+ * 7–8 hours after PT midnight while the real quota has already refreshed.
+ */
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
 /** Row shape used for upserts into `songs`. */
@@ -127,6 +145,40 @@ export async function upsertSong(input: SongInput): Promise<void> {
     });
   } catch (err) {
     console.warn(`[yt-db] upsert song ${input.videoId}: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/**
+ * Record a client-reported playback WITHOUT treating browser metadata as an API
+ * refresh. Prisma's `@updatedAt` would move `cached_at` on every upsert, which
+ * would make the 30-day retention window meaningless; this raw upsert updates
+ * only playback freshness and leaves `cached_at` untouched for existing rows.
+ */
+export async function upsertPlayedSong(input: SongInput): Promise<void> {
+  try {
+    const now = input.lastPlayedAt ?? new Date();
+    await ytDb.$executeRaw`
+      INSERT INTO songs (
+        video_id, title, artist, channel_id, channel_title, duration_sec,
+        genre_tag, quality_score, embed_status, source, last_played_at, cached_at
+      ) VALUES (
+        ${input.videoId}, ${input.title}, ${input.artist}, ${input.channelId},
+        ${input.channelTitle}, ${input.durationSec}, ${input.genreTag},
+        ${input.qualityScore}, ${input.embedStatus}, ${input.source}, ${now}, ${now}
+      )
+      ON CONFLICT (video_id) DO UPDATE SET
+        title = EXCLUDED.title,
+        artist = EXCLUDED.artist,
+        channel_id = EXCLUDED.channel_id,
+        channel_title = EXCLUDED.channel_title,
+        duration_sec = EXCLUDED.duration_sec,
+        quality_score = EXCLUDED.quality_score,
+        embed_status = EXCLUDED.embed_status,
+        source = EXCLUDED.source,
+        last_played_at = EXCLUDED.last_played_at
+    `;
+  } catch (err) {
+    console.warn(`[yt-db] played song ${input.videoId}: ${err instanceof Error ? err.message : err}`);
   }
 }
 
@@ -213,19 +265,19 @@ export async function searchSongFuzzy(songKey: string, artistKey: string, limit 
         source: string;
       }>
     >`
-      SELECT "videoId", "title", "artist", "channelId", "channelTitle",
-             "durationSec", "genreTag", "qualityScore", "embedStatus", "source"
-      FROM "songs"
-      WHERE "embedStatus" = true
+      SELECT video_id, title, artist, channel_id, channel_title,
+             duration_sec, genre_tag, quality_score, embed_status, source
+      FROM songs
+      WHERE embed_status = true
         AND (
-          "title" % ${songKey}
-          OR "artist" % ${artistKey}
-          OR "title" ILIKE ${`%${songKey}%`}
-          OR "artist" ILIKE ${`%${artistKey}%`}
+          title % ${songKey}
+          OR artist % ${artistKey}
+          OR title ILIKE ${`%${songKey}%`}
+          OR artist ILIKE ${`%${artistKey}%`}
         )
       ORDER BY GREATEST(
-        COALESCE(SIMILARITY("artist", ${artistKey}), 0),
-        COALESCE(SIMILARITY("title", ${songKey}), 0)
+        COALESCE(SIMILARITY(artist, ${artistKey}), 0),
+        COALESCE(SIMILARITY(title, ${songKey}), 0)
       ) DESC
       LIMIT ${limit}
     `);
@@ -251,11 +303,27 @@ export async function recordApiCall(
   }
 }
 
-/** Sum of units used today across recorded API calls (Redis fallback when down). */
+/** Sum of internal units used today across recorded API calls (Redis fallback). */
 export async function unitsUsedToday(): Promise<number> {
   try {
     const agg = await ytDb.apiCallLog.aggregate({
       where: { calledAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+      _sum: { unitCost: true },
+    });
+    return agg._sum.unitCost ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** General-pool units used today; excludes the legacy 100-unit search entries. */
+export async function generalUnitsUsedToday(): Promise<number> {
+  try {
+    const agg = await ytDb.apiCallLog.aggregate({
+      where: {
+        calledAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+        endpoint: { not: "search" },
+      },
       _sum: { unitCost: true },
     });
     return agg._sum.unitCost ?? 0;
@@ -315,30 +383,58 @@ export async function redisUsageToday(): Promise<BandwidthUsage | null> {
 /** Touches `last_played_at` for a song — drives the pruning job's freshness. */
 export async function touchLastPlayed(videoId: string): Promise<void> {
   try {
-    await ytDb.song.update({ where: { videoId }, data: { lastPlayedAt: new Date() } });
+    // Raw update: `cachedAt` is an @updatedAt field and must only change when the
+    // metadata is actually refreshed from the API. Touching play history is not
+    // a refresh; leaving cachedAt alone keeps the 30-day prune honest.
+    await ytDb.$executeRaw`UPDATE songs SET last_played_at = ${new Date()} WHERE video_id = ${videoId}`;
   } catch {
     /* not found / no db — ignore */
   }
 }
 
+export interface PruneSample {
+  videoId: string;
+  title: string;
+  qualityScore: number;
+}
+
+export type PruneResult = number | null | { count: number; sample: PruneSample[] };
+
 /**
- * Prune stale, low-quality songs so the 500 MB budget stays sustainable.
- * Drops rows with `qualityScore < minQuality` that haven't been played recently.
- * Returns the count of deleted rows (or a sample when `dryRun` is true).
+ * Prune stale YouTube metadata so the 500 MB budget stays sustainable and stored
+ * API data never exceeds YouTube's 30-day storage window. Rows whose metadata
+ * has not been refreshed within `maxAgeDays` are removed regardless of quality;
+ * low-quality rows that have not been played recently are removed sooner.
+ * Returns the deleted count, or `{ count, sample }` for a dry run.
  */
-export async function pruneStaleSongs(minQuality = 30, maxAgeDays = 60, dryRun = false) {
+export async function pruneStaleSongs(
+  minQuality = 30,
+  maxAgeDays = 30,
+  dryRun = false,
+): Promise<PruneResult> {
   const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000);
   const where = {
-    qualityScore: { lt: minQuality },
-    OR: [{ lastPlayedAt: null }, { lastPlayedAt: { lt: cutoff } }],
+    OR: [
+      { cachedAt: { lt: cutoff } },
+      {
+        qualityScore: { lt: minQuality },
+        OR: [{ lastPlayedAt: null }, { lastPlayedAt: { lt: cutoff } }],
+      },
+    ],
   };
   try {
     if (dryRun) {
-      return ytDb.song.findMany({
-        where,
-        select: { videoId: true, title: true, qualityScore: true },
-        take: 1000,
-      });
+      // Count independently of the sample so a large stale catalog is reported
+      // accurately instead of being capped at the example limit.
+      const [count, sample] = await Promise.all([
+        ytDb.song.count({ where }),
+        ytDb.song.findMany({
+          where,
+          select: { videoId: true, title: true, qualityScore: true },
+          take: 10,
+        }),
+      ]);
+      return { count, sample };
     }
     const deleted = await ytDb.song.deleteMany({ where });
     return deleted.count;

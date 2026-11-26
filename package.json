@@ -4,9 +4,6 @@
   "private": true,
   "description": "Phonq — a free, open-source phonk music streaming platform powered by Jamendo and Neon.",
   "type": "module",
-  "engines": {
-    "node": "26.x"
-  },
   "scripts": {
     "postinstall": "prisma generate",
     "dev": "next dev",

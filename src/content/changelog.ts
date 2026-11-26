@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "1.1.0",
+    date: "2026-11-26",
+    type: "feature",
+    title: "Google-only sign-in, one YouTube key & a contact form",
+    description:
+      "Phonq is now fully Vercel-native: Google OAuth is the only way to sign in, YouTube genre-gap fill runs on a single YOUTUBE_API_KEY with quota tracking, and playback stays IFrame-only — no self-hosted downloader paths. Replaced the public mailbox with a login-gated Google Form at /company/contact, so support, press, legal and security requests all go through one place. Documented optional Upstash REST caching and a dedicated Neon YouTube database, and added a prune command for stale YouTube cache rows. All public email addresses and mailto links have been removed from the site and docs. All 179 tests pass.",
+  },
+  {
     version: "1.0.1",
     date: "2026-08-09",
     type: "fix",

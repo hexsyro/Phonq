@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import Link from "next/link";
 
-import { Mail } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { team } from "@/content/team";
 import { GithubIcon } from "@/components/brand/icons";
@@ -79,7 +79,7 @@ export default function TeamPage() {
                 href="/company/careers"
                 className="inline-flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium transition-colors hover:bg-muted"
               >
-                <Mail className="size-4" /> See open roles
+                <ArrowRight className="size-4" /> See open roles
               </Link>
             </div>
           </Card>

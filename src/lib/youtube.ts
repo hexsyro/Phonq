@@ -3,15 +3,15 @@ import "server-only";
 import ytRedis from "@/lib/yt-redis";
 import {
   UNIT_COST,
-  dailySearchBudget,
+  dailyQuotaLimit,
   endpointFor,
-  getAvailableProject,
   getQuotaStatus,
-  hasProjects,
-  markProjectExhausted,
+  hasYouTubeKey,
+  markQuotaExhausted,
   recordUsage,
+  reserveQuota,
   type OpType,
-} from "@/lib/youtube-pool";
+} from "@/lib/youtube-quota";
 import {
   findGeneralSongs,
   findSongByVideoId,
@@ -36,11 +36,10 @@ import {
  *
  * Stack:
  *
- *   Layer 1 — 10-project quota pool (`youtube-pool`). `search.list` (100 units)
- *     draws from the 2 projects reserved for live search; `videos.list` /
- *     `playlistItems.list` / `channels.list` (1 unit each) draw from the rest.
- *     Usage is metered in Redis (`quota:{project}:{opType}:{date}`, 24h TTL) and
- *     the router always picks the least-loaded project under its cap.
+ *   Layer 1 — single-key quota tracker (`youtube-quota`). `search.list` (100
+ *     units) and cheap 1-unit ops share one 10,000-unit/day budget. Usage is
+ *     metered in Redis (`quota:youtube:{op}:{date}`, 24h TTL); a key rejected by
+ *     YouTube is charged to its limit so the app degrades instead of retrying.
  *
  *   Layer 2 — Redis accelerator (`yt-redis`). `search:{query} → videoId` cache
  *     (24h), a `song:{videoId}` metadata read-through (12h), and `neg:{query}`
@@ -51,7 +50,7 @@ import {
  *   Layer 3 — the `songs` store (`youtube-db`). Lean catalog (no thumbnail URLs,
  *     no raw API dumps), in a dedicated Neon DB when `YOUTUBE_DATABASE_URL` is
  *     set. Lookup ladder: Redis hot cache ⇒ Postgres trigram match ⇒ live
- *     pooled search ⇒ negative cache. The DB is the only source of truth.
+ *     search ⇒ negative cache. The DB is the only source of truth.
  *
  * All upstream errors are caught and logged server-side; callers get `null` /
  * empty arrays so the app degrades to Jamendo-only instead of breaking.
@@ -67,8 +66,8 @@ export const VIDEO_CATEGORY_MUSIC = "10";
 /* ------------------------------------------------------------------ */
 /* Redis cache TTLs (env-overridable)                                  */
 /*                                                                     */
-/* With a 200 MB budget (maxmemory 200mb, allkeys-lru) the accelerator  */
-/* holds the hot-lookup keys for the whole catalog, not a thin slice:  */
+/* Upstash Free (250 MB + 10 GB/month egress, Eviction enabled) holds  */
+/* the hot-lookup keys for the whole catalog, not a thin slice:        */
 /*   search:{query} → video_id    TTL 24h (default)                    */
 /*   song:{video_id} → JSON        TTL 12h (read-through)              */
 /*   neg:{query}      → "1"        TTL 2h  (negative cache)            */
@@ -208,21 +207,17 @@ export interface YouTubeVideo {
 }
 
 export interface YouTubeQuotaStatus {
-  /** Units spent today (all endpoints, all projects). */
+  /** Units spent today (all endpoints, single key). */
   unitsUsed: number;
   /** `search.list` calls made today. */
   searches: number;
   /** Remaining search budget for today (0 when exhausted). */
   searchesRemaining: number;
+  /** Total `search.list` calls allowed per day by the key's unit limit. */
   budget: number;
-  /** Per-project breakdown (Redis counters, Postgres fallback). */
-  projects?: Array<{
-    id: number;
-    searchUsed: number;
-    playbackUsed: number;
-    dailyLimit: number;
-  }>;
-  /** True when at least one API key is configured. */
+  /** Daily unit limit for the configured key. */
+  dailyLimit: number;
+  /** True when a YouTube API key is configured. */
   configured: boolean;
   /** Redis accelerator capacity + bandwidth since the last flush. */
   redis?: {
@@ -349,7 +344,7 @@ function winnerQuality(score: number): number {
 }
 
 /* ------------------------------------------------------------------ */
-/* Per-project channel stats                                           */
+/* Per-channel stats                                                   */
 /* ------------------------------------------------------------------ */
 
 interface ChannelStats {
@@ -502,22 +497,22 @@ interface GoogleApiError extends Error {
 }
 
 /**
- * Fetch a YouTube Data API page, drawing the API key from the least-loaded
- * project in the pool for `op`. Records quota usage + an `api_call_log` row on a
- * successful call. Returns null when the pool is exhausted, the key is missing,
- * the request errors, or YouTube answers a quota/rate rejection (403 / 429).
+ * Fetch a YouTube Data API page with the single configured key, reserving quota
+ * for `op` first. Records usage + an `api_call_log` row on a successful call.
+ * Returns null when the key is missing or spent, the request errors, or YouTube
+ * answers a quota/rate rejection (403 / 429).
  */
 async function ytGet<T>(path: string, params: Record<string, string>, op: OpType): Promise<T | null> {
-  const project = await getAvailableProject(op);
-  if (!project) {
+  const apiKey = await reserveQuota(op);
+  if (!apiKey) {
     if (op === "search") {
-      console.warn(`[youtube] quota pool exhausted for ${op} — skipping ${path}`);
+      console.warn(`[youtube] daily quota exhausted for ${op} — skipping ${path}`);
     }
     return null;
   }
 
   const url = new URL(`${YOUTUBE_BASE_URL}/${path}`);
-  url.searchParams.set("key", project.apiKey);
+  url.searchParams.set("key", apiKey);
   for (const [k, v] of Object.entries(params)) {
     if (v) url.searchParams.set(k, v);
   }
@@ -540,12 +535,11 @@ async function ytGet<T>(path: string, params: Record<string, string>, op: OpType
       /* non-JSON error body */
     }
     if (res.status === 403 || res.status === 429) {
-      // Project suspended or quota/rate-exceeded. Charge the remaining headroom
-      // so the router rotates to the next healthy project instead of retrying
-      // one that's already spent for the day.
-      await markProjectExhausted(project.id, op);
+      // Key suspended or quota/rate-exceeded. Charge the remaining headroom so
+      // the app stops calling it today instead of retrying a spent key all day.
+      await markQuotaExhausted(op);
       console.warn(
-        `[youtube] project ${project.id} rejected (${err.reason ?? `HTTP ${res.status}`}) — marked exhausted for today: ${err.message}`,
+        `[youtube] API key rejected (${err.reason ?? `HTTP ${res.status}`}) — marked exhausted for today: ${err.message}`,
       );
     } else {
       console.error(`[youtube] ${err.message} (${err.reason ?? "unknown reason"})`);
@@ -554,7 +548,7 @@ async function ytGet<T>(path: string, params: Record<string, string>, op: OpType
   }
 
   const data = (await res.json()) as T;
-  await recordUsage(project.id, op, UNIT_COST[op], endpointFor(path));
+  await recordUsage(op, UNIT_COST[op], endpointFor(path));
   return data;
 }
 
@@ -746,16 +740,16 @@ async function searchAndCache(
 /**
  * Resolve a song (title + artist) to a YouTube video.
  *
- * Lookup ladder (Redis → Postgres trigram → pooled live search):
+ * Lookup ladder (Redis → Postgres trigram → live search):
  *   1. Redis `search:{query}` hot cache (24h) → video id, then the
  *      `song:{videoId}` read-through cache (12h) → metadata without touching
  *      Postgres. Cold song entries fall back to the `songs` row and re-warm.
  *   2. Postgres trigram match on `songs` (artist/title `gin_trgm`).
- *   3. `search.list` via `getAvailableProject('search')` — 100 units, budget
+ *   3. `search.list` via `reserveQuota('search')` — 100 units, budget
  *      gated, winner persisted + cached so the next lookup is a free read.
  *
  * A negative cache (`neg:`) holds known-bad queries for 2h so a missing song is
- * never re-searched. Pool exhaustion falls through to the Postgres fuzzy match
+ * never re-searched. Quota exhaustion falls through to the Postgres fuzzy match
  * (and the query is effectively queued for the next nightly seed); the function
  * never throws.
  */
@@ -765,7 +759,7 @@ export async function resolveSongVideo(
   subgenre?: string,
 ): Promise<YouTubeVideo | null> {
   if (!songTitle.trim()) return null;
-  if (!hasProjects()) return null;
+  if (!hasYouTubeKey()) return null;
 
   const songKey = normalizeKey(songTitle);
   const artistKey = normalizeKey(artistName);
@@ -883,7 +877,7 @@ function genreCandidateScore(item: SearchItem): number {
  * Search YouTube live for a subgenre's tracks (e.g. "Brazilian Funk phonk") to
  * top up a genre that Jamendo's CC catalog can't fill — no manual seeding
  * required. Each genre is searched at most once per day (per process) and the
- * spend is capped by the rolling quota pool; winners are persisted so later
+ * spend is capped by the daily key quota; winners are persisted so later
  * page loads are free DB reads. Lyrics videos and non-embeddable/short/long
  * items are dropped; the best candidates return as `YouTubeVideo`s tagged with
  * the subgenre.
@@ -893,7 +887,7 @@ export async function fetchGenreVideos(
   queries: string[],
   limit = 12,
 ): Promise<YouTubeVideo[]> {
-  if (!hasProjects() || !runtimeFillEnabled() || limit <= 0) return [];
+  if (!hasYouTubeKey() || !runtimeFillEnabled() || limit <= 0) return [];
   if (queries.length === 0 || !genreFillDue(subgenre)) return [];
 
   const found: YouTubeVideo[] = [];
@@ -981,14 +975,14 @@ function markQueryFill(key: string): void {
 /**
  * Search YouTube live for an arbitrary user-provided query (e.g. "Brodyaga
  * Funk") that Jamendo's CC catalog can't match. Budget-gated like the genre
- * fill: at most once per day per query (per process), capped by the rolling
- * quota pool, winners persisted so later lookups are free DB reads. Results are
+ * fill: at most once per day per query (per process), capped by the daily key
+ * quota, winners persisted so later lookups are free DB reads. Results are
  * ranked by the same quality heuristic as genre fill (Topic/official uploads
  * first), with lyrics and non-embeddable/short/long items dropped.
  */
 export async function fetchQueryVideos(query: string, limit = 12, subgenre?: string): Promise<YouTubeVideo[]> {
   const q = query.trim();
-  if (!hasProjects() || !runtimeFillEnabled() || limit <= 0 || !q) return [];
+  if (!hasYouTubeKey() || !runtimeFillEnabled() || limit <= 0 || !q) return [];
   if (!queryFillDue(q.toLowerCase())) return [];
 
   const data = await ytGet<SearchResponse>(
@@ -1050,14 +1044,14 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
  * Backfill a genre by paging an uploads/curated playlist with `playlistItems.list`
  * (1 unit per 50 items) instead of `search.list` (100 units each). Bulk-seeds
  * the `songs` catalog for a genre without burning the search budget — the cheap
- * ops draw from the playback slice of the quota pool.
+ * ops draw from the same single-key daily quota.
  */
 export async function seedFromPlaylist(
   playlistId: string,
   subgenre: string,
   maxItems = 200,
 ): Promise<YouTubeVideo[]> {
-  if (!hasProjects()) return [];
+  if (!hasYouTubeKey()) return [];
   const found: YouTubeVideo[] = [];
   let pageToken: string | undefined;
   let count = 0;
@@ -1154,20 +1148,18 @@ export async function fetchVideosByIds(videoIds: string[]): Promise<YouTubeVideo
 }
 
 /* ------------------------------------------------------------------ */
-/* Quota status (pooled, cross-project)                                */
+/* Quota status (single key)                                           */
 /* ------------------------------------------------------------------ */
 
 /**
- * Aggregate daily quota status across the whole project pool. Uses the Redis
- * counters when available, and falls back to summing today's `api_call_log`
- * rows from Postgres when Redis is down — so the health surface never blanks
- * out just because the cache layer is unavailable. Also reports Redis
- * capacity (DBSIZE) and the bandwidth ledger so a runaway cache job shows up
- * before the monthly egress budget is silently spent.
+ * Daily quota status for the configured YouTube key. Uses the Redis counters
+ * when available, and falls back to summing today's `api_call_log` rows from
+ * Postgres when Redis is down — so the health surface never blanks out just
+ * because the cache layer is unavailable. Also reports Redis capacity (DBSIZE)
+ * and the bandwidth ledger so a runaway cache job shows up before the monthly
+ * egress budget is silently spent.
  */
 export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
-  const budget = dailySearchBudget();
-
   const [healthy, dbSize, meter, persistedToday] = await Promise.all([
     ytRedis.healthy(),
     ytRedis.dbSize(),
@@ -1176,15 +1168,14 @@ export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
   ]);
 
   try {
-    const pool = await getQuotaStatus();
-    const searches = pool.searches;
+    const quota = await getQuotaStatus();
     return {
-      unitsUsed: pool.unitsUsed,
-      searches,
-      searchesRemaining: Math.max(0, budget - searches),
-      budget,
-      projects: pool.projects,
-      configured: pool.configured,
+      unitsUsed: quota.unitsUsed,
+      searches: quota.searches,
+      searchesRemaining: quota.searchesRemaining,
+      budget: quota.searchBudget,
+      dailyLimit: quota.dailyLimit,
+      configured: quota.configured,
       redis: {
         configured: ytRedis.configured,
         healthy,
@@ -1198,16 +1189,18 @@ export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
       },
     };
   } catch {
-    // Redis + pool unavailable — fall back to the Postgres call log.
+    // Redis unavailable — fall back to the Postgres call log.
     const unitsUsed = await unitsUsedToday();
     const searches = Math.round(unitsUsed / UNIT_COST.search);
+    const limit = dailyQuotaLimit();
+    const budget = Math.floor(limit / UNIT_COST.search);
     return {
       unitsUsed,
       searches,
       searchesRemaining: Math.max(0, budget - searches),
       budget,
-      projects: [],
-      configured: false,
+      dailyLimit: limit,
+      configured: hasYouTubeKey(),
       redis: {
         configured: ytRedis.configured,
         healthy,

@@ -23,6 +23,7 @@ export const legalDocs: LegalDoc[] = [
         heading: "What we collect",
         body: [
           "When you sign in with Google OAuth, we store your name, email address and profile picture. We use them only to identify your account and personalize your experience.",
+          "When you use the contact form, Google Forms receives your message and the email address on your Google account. Phonq does not store contact-form submissions.",
           "When you use Phonq, we store your favorites, playlists and listening history. This data powers the core features of the platform and is tied to your account.",
           "We collect minimal technical logs (IP address, browser, pages visited) for security and to diagnose errors. We do not sell this data to anyone.",
         ],
@@ -58,7 +59,7 @@ export const legalDocs: LegalDoc[] = [
       {
         heading: "Contact",
         body: [
-          "Questions about this policy? Email hello@phonq.app. We'll reply within 7 days.",
+          "Questions about this policy? Use the contact form at /company/contact. We review every message.",
         ],
       },
     ],
@@ -199,8 +200,8 @@ export const legalDocs: LegalDoc[] = [
       {
         heading: "Filing a notice",
         body: [
-          "Send a notice to hello@phonq.app including: (1) a description of the copyrighted work, (2) the URL(s) on Phonq where it appears, (3) your contact information, and (4) a statement of good-faith belief that the use is not authorized.",
-          "Include your physical or electronic signature. We'll acknowledge receipt within 7 days and investigate.",
+          "Send a notice through the contact form at /company/contact, including: (1) a description of the copyrighted work, (2) the URL(s) on Phonq where it appears, (3) your contact information, and (4) a statement of good-faith belief that the use is not authorized.",
+          "Include your physical or electronic signature. We review every notice and investigate promptly.",
         ],
       },
       {
@@ -229,8 +230,8 @@ export const legalDocs: LegalDoc[] = [
       {
         heading: "Responsible disclosure",
         body: [
-          "Found a vulnerability? We appreciate responsible disclosure. Email security@phonq.app with a clear description and proof of concept — don't exploit it beyond what's needed to demonstrate it.",
-          "We'll respond within 7 days, keep you updated on the fix, and give you credit if you'd like it.",
+          "Found a vulnerability? We appreciate responsible disclosure. Use the contact form at /company/contact with a clear description and proof of concept — don't exploit it beyond what's needed to demonstrate it.",
+          "We review reports as quickly as possible, keep you updated on the fix, and give you credit if you'd like it.",
         ],
       },
     ],

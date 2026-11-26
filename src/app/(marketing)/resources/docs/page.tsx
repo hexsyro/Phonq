@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import Link from "next/link";
 
-import { Server, Terminal, Upload, Wand2 } from "lucide-react";
+import { MessageSquare, Server, Terminal, Upload, Wand2 } from "lucide-react";
 
 import { site } from "@/content/site";
 import { GithubIcon } from "@/components/brand/icons";
@@ -35,21 +35,30 @@ DATABASE_URL="postgresql://user:pass@your-neon-pooler/neondb?sslmode=require"
 AUTH_SECRET="$(npx auth secret)"   # or any long random string
 AUTH_GOOGLE_ID="your_google_client_id"
 AUTH_GOOGLE_SECRET="your_google_client_secret"
+NEXT_PUBLIC_GOOGLE_FORM_URL="https://docs.google.com/forms/d/e/.../viewform?embedded=1"
 
 # Apply migrations to Neon once, then deploy
 npm run db:deploy
 npm run build`,
   },
   {
+    title: "Configure the contact form",
+    icon: MessageSquare,
+    code: `1. Create a Google Form with Name, Topic and Message
+2. Settings → Responses → Collect email addresses → On
+3. Send → Embed → copy the src URL into NEXT_PUBLIC_GOOGLE_FORM_URL
+4. Redeploy — /company/contact is shown only to signed-in users`,
+  },
+  {
     title: "Optional: YouTube hybrid fill",
     icon: Server,
-    code: `# Vercel env — enables YouTube genre-gap fill (e.g. Brazilian funk)
+    code: `# Vercel env — one key enables YouTube genre-gap fill (e.g. Brazilian funk)
 YOUTUBE_API_KEY=your_google_cloud_api_key
 
 # Bulk-seed a genre from an uploads/curated playlist (cheap, 1 unit/page):
 npm run sync:youtube -- --playlist=<playlistId> --subgenre=brazilian
 
-# Searches are cached in Postgres, so the 100/day search budget lasts forever.
+# Single key, ~100 searches/day, tracked in Redis + cached in Postgres.
 # YouTube tracks play in the IFrame player (no yt-dlp/ffmpeg on Vercel).`,
   },
   {

@@ -2,18 +2,18 @@
  * Bulk-seeds the YouTube catalog for a genre gap using `playlistItems.list`
  * (1 unit per 50 items) instead of `search.list` (100 units each).
  *
- * Requires a working `YOUTUBE_API_KEYS` (the 10-project quota pool) and a
- * reachable `DATABASE_URL` / `YOUTUBE_DATABASE_URL`:
+ * Requires a working `YOUTUBE_API_KEY` and a reachable `DATABASE_URL` /
+ * `YOUTUBE_DATABASE_URL`:
  *
- *   YOUTUBE_API_KEYS=… npm run sync:youtube -- --playlist PL_ID --subgenre brazilian
+ *   YOUTUBE_API_KEY=… npm run sync:youtube -- --playlist PL_ID --subgenre brazilian
  *
- * Playlist paging + metadata refresh use the playback slice of the quota pool
- * (1-unit ops), so bulk backfills consume almost none of the live-search budget.
+ * Playlist paging + metadata refresh use 1-unit ops, so bulk backfills consume
+ * almost none of the live-search budget.
  * Re-running upserts the rows (metadata is refreshed from videos.list).
  */
 import "dotenv/config";
 
-import { hasProjects } from "../src/lib/youtube-pool";
+import { hasYouTubeKey } from "../src/lib/youtube-quota";
 import { seedFromPlaylist } from "../src/lib/youtube";
 
 function arg(name: string): string | undefined {
@@ -27,11 +27,10 @@ async function main(): Promise<void> {
   const subgenre = arg("subgenre");
   const max = Math.min(Math.max(Number(arg("max") ?? 200), 1), 500);
 
-  if (!hasProjects()) {
+  if (!hasYouTubeKey()) {
     console.error(
-      "sync:youtube needs YouTube API keys. Set YOUTUBE_API_KEYS (comma-separated\n" +
-        "list of up to 10 GCP service-account keys). All keys serve live searches;\n" +
-        "setting YOUTUBE_SEARCH_PROJECTS=N reserves the first N for search only.",
+      "sync:youtube needs a YouTube Data API key. Set YOUTUBE_API_KEY in\n" +
+        ".env.local or the Vercel project environment.",
     );
     process.exit(1);
   }

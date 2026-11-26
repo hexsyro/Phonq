@@ -5,14 +5,15 @@ import { Redis } from "@upstash/redis";
 /**
  * Layer 2 — the YouTube catalog Redis accelerator.
  *
- * Redis is an *accelerator*, never a source of truth. With a 200 MB budget
- * (`maxmemory 200mb`, `allkeys-lru`) it holds more than a thin hot slice:
+ * Redis is an *accelerator*, never a source of truth. Upstash Free provides
+ * 250 MB data + 10 GB/month egress (enable Eviction for cache behavior), which
+ * holds more than a thin hot slice:
  *
  *   - `search:{normalized_query}`  → video_id            TTL 24h (env-overridable)
  *   - `song:{video_id}`            → small JSON           TTL 12h — read-through
  *     (title/artist/duration/thumbnail) in front of Postgres
  *   - `neg:{normalized_query}`     → "1"                  TTL 2h (negative cache)
- *   - `quota:{project}:{op}:{date}`→ counter              TTL 24h
+ *   - `quota:youtube:{op}:{date}`  → counter              TTL 24h
  *   - `ratelimit:{bucket}:{key}`   → counter              TTL 1h (API rate limiter)
  *
  * When Redis is unreachable the app falls through to Postgres (the dedicated
@@ -237,7 +238,7 @@ export class YtRedis {
       // Redis is down — re-probe at most once every REPROBE_INTERVAL_MS, then
       // either flip back online or serve from the in-process shim. The shim
       // keeps quota counters and the cache path working instead of silently
-      // degrading to 0/null (as documented in youtube-pool.ts).
+      // degrading to 0/null (as documented in youtube-quota.ts).
       if (Date.now() - this.lastProbe >= REPROBE_INTERVAL_MS) {
         this.lastProbe = Date.now();
         try {
@@ -322,7 +323,7 @@ export class YtRedis {
     }, undefined);
   }
 
-  /* ---- Numeric counters: per-project quota budget + rate limiting ---- */
+  /* ---- Numeric counters: single-key quota budget + rate limiting ---- */
 
   async readCounter(key: string): Promise<number> {
     return this.safe(async (r) => {

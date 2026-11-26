@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { press, pressKit } from "@/content/press";
 
@@ -65,10 +66,10 @@ export default function PressPage() {
             </Card>
           </div>
           <p className="mt-6 text-sm text-muted-foreground">
-            For interviews or quotes, email{" "}
-            <a href="mailto:hello@phonq.app" className="text-primary underline underline-offset-2">
-              hello@phonq.app
-            </a>
+            For interviews or quotes, use the{" "}
+            <Link href="/company/contact" className="text-primary underline underline-offset-2">
+              contact form
+            </Link>
             .
           </p>
         </div>

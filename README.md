@@ -97,6 +97,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full technical design.
 - A free [Neon](https://neon.tech) PostgreSQL database
 - A free [Jamendo client_id](https://devportal.jamendo.com) (register an app)
 - A [Google OAuth](https://console.cloud.google.com/apis/credentials) client ID + secret
+- A free [Google Form](https://forms.google.com) for login-gated contact submissions
 
 ## Setup
 
@@ -109,7 +110,8 @@ npm install
 # 2. Configure environment (local preview uses .env.local)
 cp .env.example .env.local
 #   fill in DATABASE_URL (Neon pooled URL), JAMENDO_CLIENT_ID, AUTH_SECRET,
-#   AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET, NEXT_PUBLIC_APP_URL
+#   AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET, NEXT_PUBLIC_APP_URL,
+#   NEXT_PUBLIC_GOOGLE_FORM_URL
 
 # 3. Apply migrations to Neon once
 npm run db:deploy
@@ -126,11 +128,11 @@ For deployment, set the same variables in **Vercel → Project → Settings → 
 > gracefully: it serves whatever is cached in Postgres, then a bundled static snapshot,
 > and surfaces a friendly "catalog is refreshing" message instead of a raw API error.
 >
-> **YouTube key (optional)**: set `YOUTUBE_API_KEY` to enable the hybrid catalog. Jamendo
-> stays the default (legal, direct audio, no quota), and YouTube fills genre gaps — e.g.
-> Brazilian funk — with tracks played through the YouTube IFrame Player API. Searches are
-> cached in Postgres (`youtube_video_mappings`), so the 100 searches/day free budget lasts
-> indefinitely once the catalog is seeded. See [.env.example](.env.example).
+> **YouTube key (optional)**: set one `YOUTUBE_API_KEY` to enable the hybrid catalog.
+> Jamendo stays the default (legal, direct audio, no quota), and YouTube fills genre gaps —
+> e.g. Brazilian funk — with tracks played through the YouTube IFrame Player API. There is
+> no key pool or rotation: the single key's ~100 searches/day budget is tracked in Redis and
+> cached in Postgres, so seeded catalogs stay cheap. See [.env.example](.env.example).
 >
 > **ccMixter (built in, no key)**: when a feed is still short, Phonq adds ccMixter uploads
 > that publish a verifiable Creative Commons license URL and a direct MP3 stream. Each

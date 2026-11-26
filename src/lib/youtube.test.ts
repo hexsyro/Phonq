@@ -1,18 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Proj = { id: number; apiKey: string; dailyLimit: number };
-
-const poolMock = vi.hoisted(() => ({
-  hasProjects: vi.fn(() => true),
-  getAvailableProject: vi.fn(async (): Promise<Proj | null> => ({ id: 0, apiKey: "test-key", dailyLimit: 10000 })),
-  markProjectExhausted: vi.fn(async () => {}),
+const quotaMock = vi.hoisted(() => ({
+  hasYouTubeKey: vi.fn(() => true),
+  reserveQuota: vi.fn(async (): Promise<string | null> => "test-key"),
+  markQuotaExhausted: vi.fn(async () => {}),
   recordUsage: vi.fn(async () => {}),
   UNIT_COST: { search: 100, playback: 1 },
-  dailySearchBudget: vi.fn(() => 100),
+  dailyQuotaLimit: vi.fn(() => 10000),
   getQuotaStatus: vi.fn(),
   endpointFor: vi.fn((p: string) => p.split("/").pop() ?? p),
 }));
-vi.mock("@/lib/youtube-pool", () => poolMock);
+vi.mock("@/lib/youtube-quota", () => quotaMock);
 
 const redisMock = vi.hoisted(() => ({
   ytRedis: {
@@ -205,9 +203,9 @@ describe("parseTitle", () => {
 describe("fetchGenreVideos", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    poolMock.hasProjects.mockReturnValue(true);
-    poolMock.getAvailableProject.mockResolvedValue({ id: 0, apiKey: "test-key", dailyLimit: 10000 });
-    poolMock.recordUsage.mockResolvedValue(undefined);
+    quotaMock.hasYouTubeKey.mockReturnValue(true);
+    quotaMock.reserveQuota.mockResolvedValue("test-key");
+    quotaMock.recordUsage.mockResolvedValue(undefined);
     dbMock.upsertSong.mockResolvedValue(undefined);
     dbMock.findSongByVideoId.mockResolvedValue(null);
     dbMock.searchSongFuzzy.mockResolvedValue(null);
@@ -216,7 +214,6 @@ describe("fetchGenreVideos", () => {
 
   afterEach(() => {
     delete process.env.YOUTUBE_API_KEY;
-    delete process.env.YOUTUBE_API_KEYS;
     delete process.env.YOUTUBE_RUNTIME_FILL;
     vi.unstubAllGlobals();
   });
@@ -291,25 +288,25 @@ describe("fetchGenreVideos", () => {
     expect(videos[0].artistName).toBe("Br Funk"); // parsed from "- Topic" channel
     expect(videos[0].thumbnail).toBe("https://i.ytimg.com/vi/g1/hqdefault.jpg"); // reconstructed
     expect(dbMock.upsertSong).toHaveBeenCalledTimes(2);
-    expect(poolMock.recordUsage).toHaveBeenCalled(); // search + videos.list ledger
+    expect(quotaMock.recordUsage).toHaveBeenCalled(); // search + videos.list ledger
   });
 
-  it("does not search when the quota pool is exhausted", async () => {
-    poolMock.getAvailableProject.mockResolvedValue(null as unknown as Proj);
+  it("does not search when the daily quota is exhausted", async () => {
+    quotaMock.reserveQuota.mockResolvedValue(null);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
 
     const videos = await fetchGenreVideos("brazilian-fill-2", ["Brazilian Funk phonk"], 12);
     expect(videos).toHaveLength(0);
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
-    // fetch is never reached once the pool refuses a project.
+    // fetch is never reached once quota refuses the key.
     expect(vi.mocked(fetch as typeof globalThis.fetch)).not.toHaveBeenCalled();
   });
 
-  it("no-ops without projects or when runtime fill is disabled", async () => {
-    poolMock.hasProjects.mockReturnValue(false);
+  it("no-ops without a key or when runtime fill is disabled", async () => {
+    quotaMock.hasYouTubeKey.mockReturnValue(false);
     expect(await fetchGenreVideos("fill-x", ["brasil phonk"], 5)).toEqual([]);
 
-    poolMock.hasProjects.mockReturnValue(true);
+    quotaMock.hasYouTubeKey.mockReturnValue(true);
     process.env.YOUTUBE_RUNTIME_FILL = "0";
     expect(await fetchGenreVideos("fill-x2", ["brasil phonk"], 5)).toEqual([]);
   });
@@ -414,7 +411,7 @@ describe("fetchGenreVideos", () => {
     expect(videos).toHaveLength(0);
   });
 
-  it("returns empty when the quota pool is exhausted mid search", async () => {
+  it("returns empty when the daily quota is exhausted mid search", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -424,14 +421,14 @@ describe("fetchGenreVideos", () => {
         ),
       ),
     );
-    poolMock.getAvailableProject.mockResolvedValue(null as unknown as Proj);
+    quotaMock.reserveQuota.mockResolvedValue(null);
 
     const videos = await fetchQueryVideos("Brodyaga Funk", 12, "brazilian");
     expect(videos).toHaveLength(0);
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
 
-  it("marks the project exhausted on a 429 rate-limit rejection", async () => {
+  it("marks the key exhausted on a 429 rate-limit rejection", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -445,12 +442,12 @@ describe("fetchGenreVideos", () => {
     const videos = await fetchQueryVideos("Rate Limited", 12, "brazilian");
     expect(videos).toHaveLength(0);
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
-    // The router charges the project's headroom so the next request rotates
-    // away instead of hammering the same exhausted key all day.
-    expect(poolMock.markProjectExhausted).toHaveBeenCalledWith(0, "search");
+    // The tracker charges the key's headroom so the next request stops early
+    // instead of hammering the same exhausted key all day.
+    expect(quotaMock.markQuotaExhausted).toHaveBeenCalledWith("search");
   });
 
-  it("marks the project exhausted on a 403 quotaExceeded rejection", async () => {
+  it("marks the key exhausted on a 403 quotaExceeded rejection", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -463,10 +460,10 @@ describe("fetchGenreVideos", () => {
 
     const videos = await fetchGenreVideos("fill-quota-403", ["Phonk"], 12);
     expect(videos).toHaveLength(0);
-    expect(poolMock.markProjectExhausted).toHaveBeenCalledWith(0, "search");
+    expect(quotaMock.markQuotaExhausted).toHaveBeenCalledWith("search");
   });
 
-  it("logs an error (but does not exhaust the project) on a non-quota 500", async () => {
+  it("logs an error (but does not exhaust the key) on a non-quota 500", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -479,16 +476,16 @@ describe("fetchGenreVideos", () => {
 
     const videos = await fetchGenreVideos("fill-500", ["Phonk"], 12);
     expect(videos).toHaveLength(0);
-    expect(poolMock.markProjectExhausted).not.toHaveBeenCalled();
+    expect(quotaMock.markQuotaExhausted).not.toHaveBeenCalled();
   });
 });
 
 describe("resolveSongVideo", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    poolMock.hasProjects.mockReturnValue(true);
-    poolMock.getAvailableProject.mockResolvedValue({ id: 0, apiKey: "test-key", dailyLimit: 10000 });
-    poolMock.recordUsage.mockResolvedValue(undefined);
+    quotaMock.hasYouTubeKey.mockReturnValue(true);
+    quotaMock.reserveQuota.mockResolvedValue("test-key");
+    quotaMock.recordUsage.mockResolvedValue(undefined);
     dbMock.upsertSong.mockResolvedValue(undefined);
     dbMock.findSongByVideoId.mockResolvedValue(null);
     dbMock.searchSongFuzzy.mockResolvedValue(null);
@@ -524,7 +521,7 @@ describe("resolveSongVideo", () => {
       SONG_CACHE_TTL,
     );
     // No live search, no fuzzy lookup, no persistence.
-    expect(poolMock.getAvailableProject).not.toHaveBeenCalled();
+    expect(quotaMock.reserveQuota).not.toHaveBeenCalled();
     expect(dbMock.searchSongFuzzy).not.toHaveBeenCalled();
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
@@ -567,10 +564,10 @@ describe("resolveSongVideo", () => {
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
 
-  it("does not negative-cache the query when the search pool is exhausted", async () => {
-    // Pool exhaustion says nothing about whether the song exists — negative-
+  it("does not negative-cache the query when the daily quota is exhausted", async () => {
+    // Quota exhaustion says nothing about whether the song exists — negative-
     // caching here would poison the query for 2h after the API recovers.
-    poolMock.getAvailableProject.mockResolvedValue(null);
+    quotaMock.reserveQuota.mockResolvedValue(null);
 
     const video = await resolveSongVideo("Missing Song", "Nobody");
     expect(video).toBeNull();

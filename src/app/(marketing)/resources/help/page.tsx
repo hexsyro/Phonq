@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import Link from "next/link";
 
-import { BookOpen, CheckCircle2, Mail, MessageSquare, PlayCircle } from "lucide-react";
+import { BookOpen, CheckCircle2, MessageSquare, PlayCircle } from "lucide-react";
 
 import { PageHero } from "@/components/marketing/page-hero";
 import { Card } from "@/components/ui/card";
@@ -61,7 +61,7 @@ export default function HelpPage() {
           <div>
             <h2 className="font-display text-lg font-semibold">Still need help?</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Check the FAQ first, or email us and we&apos;ll get back to you.
+              Check the FAQ first, or use our contact form and we&apos;ll get back to you.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -71,13 +71,13 @@ export default function HelpPage() {
             >
               View FAQ
             </Link>
-            <a
-              href="mailto:hello@phonq.app"
+            <Link
+              href="/company/contact"
               className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              <Mail className="size-4" />
-              Email support
-            </a>
+              <MessageSquare className="size-4" />
+              Contact support
+            </Link>
           </div>
         </Card>
       </div>

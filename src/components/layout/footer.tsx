@@ -2,7 +2,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { Mail } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
 import { GithubIcon } from "@/components/brand/icons";
@@ -29,13 +29,13 @@ export function Footer() {
                >
                  <GithubIcon className="size-5" />
                </a>
-               <a
-                 href="mailto:hello@phonq.app"
+               <Link
+                 href="/company/contact"
                  className="inline-flex items-center justify-center rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                 aria-label="Email"
+                 aria-label="Contact"
                >
-                 <Mail className="size-5" />
-               </a>
+                 <MessageSquare className="size-5" />
+               </Link>
              </div>
            </div>
 

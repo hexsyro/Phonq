@@ -18,11 +18,11 @@ Browser
             │     ├─ ccMixter API ── keyless CC-licensed fallback for still-short pages
             │     ├─ YouTube Data API v3 ── genre-gap fill via IFrame Player
             │     │     ├─ src/lib/youtube.ts ── resolve/search/cache orchestration
-            │     │     ├─ src/lib/youtube-pool.ts ── **10-project quota pool router**
-            │     │     │     • every key serves live `search.list` (whole pool ≈ 1,000/day)
-            │     │     │     • cheap 1-unit ops (videos/playlistItems/channels) share the pool
-            │     │     │     • per-project/per-op unit counters kept in Redis
-            │     │     │     • 403/429 → key charged to limit, pool rotates (markProjectExhausted)
+            │     │     ├─ src/lib/youtube-quota.ts ── **single-key quota tracker**
+            │     │     │     • one `YOUTUBE_API_KEY` ≈ 10,000 units/day
+            │     │     │     • `search.list` (100 units) and 1-unit metadata ops share it
+            │     │     │     • per-op unit counters kept in Redis (`quota:youtube:{op}:{date}`)
+            │     │     │     • 403/429 → key charged to limit, app degrades until tomorrow
             │     │     ├─ src/lib/yt-redis.ts ── **Redis accelerator** (Upstash REST)
             │     │     │     • `search:{q}` (24h) + `song:{videoId}` read-through (12h)
             │     │     │     • negative cache (2h), quota + `ratelimit:{bucket}:{key}` counters
@@ -55,7 +55,7 @@ falling back in a ladder (below).
 | `src/components/embed` | Minimal client player used by the `/embed/[id]` route. |
 | `src/components/track`  | Track cards/rows + favorite/playlist/share actions. |
 | `src/components/ui`     | Minimal design-system primitives (no component library). |
-| `src/lib`           | `catalog.ts` (resilient catalog layer), `jamendo.ts` (upstream client), `youtube.ts` + `youtube-pool.ts` + `yt-redis.ts` + `youtube-db.ts` (YouTube catalog), `auth.ts`, `prisma.ts`, `rate-limit.ts`, `api.ts`, `utils.ts`. |
+| `src/lib`           | `catalog.ts` (resilient catalog layer), `jamendo.ts` (upstream client), `youtube.ts` + `youtube-quota.ts` + `yt-redis.ts` + `youtube-db.ts` (YouTube catalog), `auth.ts`, `prisma.ts`, `rate-limit.ts`, `api.ts`, `utils.ts`. |
 | `src/content`       | Typed content for the marketing site + the bundled `featured-tracks`/`featured-radios` fallback. |
 
 ## Data model
@@ -73,23 +73,25 @@ outputs to `src/generated/prisma`. Tables:
 - `songs` — lean YouTube catalog (one row per video, ~1 KB): metadata + `genre_tag` +
   `quality_score` + `last_played_at`; lives in a dedicated Neon DB when
   `YOUTUBE_DATABASE_URL` is set, else in the main app DB
-- `api_call_log` — daily per-project YouTube API call log (burn-rate visibility; surfaces
-  a suspended/quota-exhausted project before the search budget is silently spent)
+- `api_call_log` — daily YouTube API call log by endpoint (burn-rate visibility; surfaces
+  a rejected/quota-exhausted key before the search budget is silently spent)
 - `redis_usage_log` — daily Redis bandwidth ledger (approx bytes read/written + hit/miss),
   accumulated from the in-process meter in `yt-redis` on each API call; tracks the ~10 GB
   monthly egress budget before the provider throttles
 
 ### Redis key inventory (`yt-redis`)
 
-Capacity is configured on the provider (`maxmemory 200mb`, `maxmemory-policy allkeys-lru`),
-not in code. TTLs are env-overridable (`YOUTUBE_REDIS_*_TTL`):
+Capacity is configured on the provider, not in code. Upstash Free provides 250 MB data +
+10 GB/month egress; enable **Eviction** in the Upstash console when using it as a cache
+(managed Upstash uses `optimistic-volatile`, not `allkeys-lru`). TTLs are env-overridable
+(`YOUTUBE_REDIS_*_TTL`):
 
 | Key pattern                         | Value                       | TTL     |
 | ----------------------------------- | --------------------------- | ------- |
 | `search:{normalized_query}`         | `video_id`                  | 24h     |
 | `song:{video_id}`                   | small JSON (metadata)       | 12h     |
 | `neg:{normalized_query}`            | `"1"` (negative cache)      | 2h      |
-| `quota:{project}:{op}:{date}`       | counter                     | 24h     |
+| `quota:youtube:{op}:{date}`        | counter                     | 24h     |
 | `ratelimit:{bucket}:{key}`          | counter (API rate limiter)  | window+1s |
 
 `search:` holds the whole catalog's hot-lookup mappings; `song:` is a true read-through in

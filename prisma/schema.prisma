@@ -258,9 +258,9 @@ model Song {
   @@map("songs")
 }
 
-/// Daily YouTube API call log (per project, per endpoint). Drives burn-rate
-/// visibility and surfaces a suspended project / runaway job before quota is
-/// silently exhausted — read by the nightly maintenance view, not hot path.
+/// Daily YouTube API call log (per endpoint). Drives burn-rate visibility and
+/// surfaces a rejected key / runaway job before quota is silently exhausted —
+/// read by the nightly maintenance view, not hot path.
 model ApiCallLog {
   id         BigInt   @id @default(autoincrement()) @db.BigInt
   projectId  Int?     @map("project_id") @db.SmallInt

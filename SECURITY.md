@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security issues by emailing **hello@phonq.app**.
+Please report security issues through the contact form at `/company/contact`.
 
 We ask you not to open a public issue for vulnerabilities — give us a chance to
 fix and release before details go public.
@@ -13,8 +13,8 @@ fix and release before details go public.
 - Steps to reproduce (or a minimal proof of concept)
 - Which versions / commits are affected
 
-We aim to acknowledge reports within **48 hours** and to ship a fix as soon as
-we can reasonably reproduce and validate it. We'll keep you updated on progress
+We review reports as quickly as possible and ship a fix as soon as we can
+reasonably reproduce and validate it. We'll keep you updated on progress
 and credit you in the changelog if you'd like.
 
 ## Scope

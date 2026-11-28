@@ -1,15 +1,3 @@
-> [!WARNING]
-> **🚧 Work in progress: not yet production-ready**
->
-> This project is under active development by [@hexsyro](https://github.com/hexsyro).
-> Interfaces, configuration keys and the database schema may change without notice,
-> and some acceptance criteria are not yet met (see [Project status](#project-status)).
->
-> **Feedback and issues are welcome:** please open a [GitHub issue](../../issues),
-> or reach out on X: [@hexsyro](https://x.com/hexsyro).
->
-> *Last updated: 22 November 2026*
-
 # Phonq — The free home of phonk
 
 

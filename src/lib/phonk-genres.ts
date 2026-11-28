@@ -199,90 +199,109 @@ export const PHONK_FAMILY_QUERY_TAGS: string[] = [
 ];
 
 /**
- * Phonk-family signals. A track must match one of these (in its name, genre or
- * tags) before it can be classified into a subgenre at all — this is what
- * stops the platform from surfacing generic house / synthwave / lofi / metal /
- * ambient tracks that merely share a tag with a phonk subgenre but aren't
- * actually phonk. The terms are deliberately phonk-distinctive: bare "trap",
- * "jungle" and "dnb" qualify (they are phonk subgenres — "Phonk Trap / Dark
- * Trap", "Jungle Phonk / DnB Phonk"), while bare "house", "wave", "funk",
- * "dark", "chill", "metal", "soul" or "jazz" do not.
+ * Normalize arbitrary upstream metadata into a stable signal string: lowercase,
+ * strip accents ("tamborzão" → "tamborzao") and turn every separator into a
+ * space. All gate/keyword matching below is word-boundary based — a raw
+ * `.includes("trap")` would let "trapped", "mousetrap" and "wacky" through.
  */
-const PHONK_GATE_TERMS: string[] = [
+export function normalizeSignalText(value: string): string {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Padded blob so term checks use whole words/phrases, not substrings. */
+function padded(text: string): string {
+  return ` ${text} `;
+}
+
+function hasTerm(text: string, term: string): boolean {
+  return Boolean(term) && padded(text).includes(` ${term} `);
+}
+
+function hasAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => hasTerm(text, term));
+}
+
+/**
+ * Unambiguous phonk signals. A track carrying one of these is phonk-family
+ * regardless of what else it is tagged with. Generic genres — bare "trap",
+ * "drill", "house", "wave", "funk", "metal", "lofi", "ambient", "jungle",
+ * "dnb", "hyperpop", "bounce", "808", "dark", "bass" — are deliberately NOT
+ * here: they name entire non-phonk genres and were the main way unrelated
+ * tracks leaked into the catalog.
+ */
+const PHONK_DIRECT_TERMS: string[] = [
   "phonk",
   "phonkwave",
-  "memphis",
-  "cowbell",
-  "drift",
-  "bounce",
-  "drill",
-  "trap",
-  "dark trap",
-  "trap phonk",
-  "vapor phonk",
-  "dirt phonk",
-  "vaporwave",
   "hyperphonk",
-  "hyperpop",
-  "brazilian",
-  "brazil phonk",
+  "g phonk",
+  "gfonk",
+  "phonk brasileiro",
   "br phonk",
   "phonk br",
-  "baile",
   "baile funk",
   "funk carioca",
-  "tamborzão",
-  "tamborzao",
-   "phonk brasileiro",
-  "brazilian funk",
-  "brasil",
-  "brasileiro",
-  "carioca",
-  "funk carioca",
-  "brazil",
-  "brazil phonk",
   "mandelao",
-  "funk phonk",
-  "phonk trap",
-  "g-phonk",
-  "g fonk",
-  "g-funk",
-  "gfonk",
-  "house phonk",
-  "phonk house",
-  "chill phonk",
-  "ambient phonk",
-  "cloud phonk",
-  "plugg",
-  "jungle",
-  "dnb",
-  "drum and bass",
-  "breakbeat",
-  "metal phonk",
-  "hard phonk",
-  "rare phonk",
-  "street phonk",
+  "tamborzao",
+  "brazilian funk",
+  "brasil funk",
+  "funk brasil",
   "suicideboys",
-  "808",
-  "night drive",
-  "wack",
 ];
 
-interface ClassifyInput {
+/** Weaker signals only pass when paired with a distinctive phonk-family word. */
+const MEMPHIS_SUPPORT: string[] = [
+  "cowbell", "trap", "drift", "drifting", "808", "rap", "chopped", "screwed",
+  "horrorcore", "street", "dirt", "vapor", "gangsta", "thug", "bounce",
+];
+const COWBELL_SUPPORT: string[] = [
+  "phonk", "memphis", "drift", "drifting", "trap", "808", "bass", "russian",
+  "jdm", "murda", "killa",
+];
+const DRIFT_SUPPORT: string[] = [
+  "phonk", "cowbell", "memphis", "808", "bass", "jdm", "killa", "murda",
+  "russian", "night drive", "drifting", "bounce",
+];
+const BRAZIL_PLACES: string[] = ["brazil", "brazilian", "brasil", "brasileiro", "carioca"];
+const BRAZIL_FUNK_WORDS: string[] = ["funk", "baile", "mandelao", "tamborzao", "phonk"];
+
+/**
+ * Shared phonk gate. Used by track classification and by the YouTube fillers
+ * so a video discovered through a phonk query cannot be persisted/surfaced as
+ * a Phonq track when its own metadata says it is something else entirely.
+ */
+export function hasPhonkSignal(text: string): boolean {
+  const normalized = normalizeSignalText(text);
+  if (!normalized) return false;
+  if (hasAnyTerm(normalized, PHONK_DIRECT_TERMS)) return true;
+
+  // "Memphis rap/cowbell" and "cowbell + drift/808" are phonk signatures;
+  // "Memphis blues" and a plain "cowbell" instrument sample are not.
+  if (hasTerm(normalized, "memphis") && hasAnyTerm(normalized, MEMPHIS_SUPPORT)) return true;
+  if (hasTerm(normalized, "cowbell") && hasAnyTerm(normalized, COWBELL_SUPPORT)) return true;
+  if ((hasTerm(normalized, "drift") || hasTerm(normalized, "drifting")) && hasAnyTerm(normalized, DRIFT_SUPPORT)) {
+    return true;
+  }
+
+  // Brazilian phonk/funk phonk: geography + the Brazilian funk family. Plain
+  // "funk", "brazilian bass" or "brazilian metal" stay on the outside.
+  if (hasAnyTerm(normalized, BRAZIL_PLACES) && hasAnyTerm(normalized, BRAZIL_FUNK_WORDS)) return true;
+
+  return false;
+}
+
+export interface ClassifyInput {
   name: string;
   artistName?: string;
   genre?: string | null;
   bpm?: number | null;
   tags?: string[];
   vocalInstrumental?: string | null;
-}
-
-/** Lowercased searchable blob built from a track's descriptive fields. */
-function trackBlob(track: ClassifyInput): string {
-  const name = (track.name ?? "").toLowerCase();
-  const genre = (track.genre ?? "").toLowerCase();
-  const tags = (track.tags ?? []).map((tag) => tag.toLowerCase()).join(" ");
-  return [name, genre, tags].join(" ").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -294,24 +313,27 @@ function trackBlob(track: ClassifyInput): string {
  * subgenre keyword, the tempo decides the bucket.
  */
 export function classifyTrack(track: ClassifyInput): PhonkSubgenre | null {
-  const blob = trackBlob(track);
-  if (!blob) return null;
+  const name = normalizeSignalText(track.name ?? "");
+  const genre = normalizeSignalText(track.genre ?? "");
+  const tags = (track.tags ?? []).map(normalizeSignalText).filter(Boolean);
+  const blob = [name, genre, ...tags].join(" ").trim();
+  if (!blob || !hasPhonkSignal(blob)) return null;
 
-  const passesGate = PHONK_GATE_TERMS.some((term) => blob.includes(term));
-  if (!passesGate) return null;
-
-  const name = (track.name ?? "").toLowerCase();
-  const genre = (track.genre ?? "").toLowerCase();
-  const tags = (track.tags ?? []).map((tag) => tag.toLowerCase());
+  const namePadded = padded(name);
+  const genrePadded = padded(genre);
+  const tagsPadded = padded(tags.join(" "));
 
   let best: PhonkSubgenre | null = null;
   let bestScore = 0;
   for (const subgenre of PHONK_SUBGENRES) {
     let score = 0;
     for (const keyword of subgenre.keywords) {
-      if (name.includes(keyword)) score += 3;
-      else if (genre.includes(keyword)) score += 2;
-      else if (tags.some((tag) => tag.includes(keyword))) score += 1;
+      const normalizedKeyword = normalizeSignalText(keyword);
+      if (!normalizedKeyword) continue;
+      const phrase = ` ${normalizedKeyword} `;
+      if (namePadded.includes(phrase)) score += 3;
+      else if (genrePadded.includes(phrase)) score += 2;
+      else if (tagsPadded.includes(phrase)) score += 1;
     }
     if (score > bestScore) {
       best = subgenre;

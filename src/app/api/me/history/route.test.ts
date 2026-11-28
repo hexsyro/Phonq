@@ -88,9 +88,28 @@ describe("POST /api/me/history", () => {
         title: "Never Gonna Give You Up",
         artist: "Rick Astley",
         qualityScore: 30,
+        source: "playback",
+        genreTag: null,
         lastPlayedAt: expect.any(Date),
       }),
     );
+  });
+
+  it("ignores browser metadata whose video id does not match the saved track", async () => {
+    const res = await POST(
+      params({
+        trackId: "yt:dQw4w9WgXcQ",
+        youtube: {
+          videoId: "abcdefghijk",
+          title: "Unrelated Pop Song",
+          artist: "Someone Else",
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.listenCreate).toHaveBeenCalled();
+    expect(mocks.upsertPlayedSong).not.toHaveBeenCalled();
   });
 
   it("updates an existing listen instead of creating a duplicate", async () => {

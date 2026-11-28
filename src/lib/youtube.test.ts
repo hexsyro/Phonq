@@ -58,6 +58,7 @@ import {
   isoDurationToSeconds,
   isBlacklistedTitle,
   isDeprioritizedTitle,
+  isPhonkVideoCandidate,
   isTopicChannel,
   durationBounds,
   normalizeKey,
@@ -172,6 +173,42 @@ describe("isTopicChannel", () => {
   });
 });
 
+describe("isPhonkVideoCandidate", () => {
+  it("requires a phonk signal in the video's own metadata", () => {
+    expect(
+      isPhonkVideoCandidate({
+        title: "Brasil Funk Banger",
+        artistName: "MC Drift",
+        channelTitle: "MC Drift - Topic",
+      }),
+    ).toBe(true);
+    expect(
+      isPhonkVideoCandidate({
+        title: "Phonk Banger",
+        artistName: "Unknown",
+        channelTitle: "Random Uploader",
+      }),
+    ).toBe(true);
+  });
+
+  it("does not treat Topic/VEVO/official status as a phonk signal", () => {
+    expect(
+      isPhonkVideoCandidate({
+        title: "Envolver",
+        artistName: "Anitta",
+        channelTitle: "Anitta - Topic",
+      }),
+    ).toBe(false);
+    expect(
+      isPhonkVideoCandidate({
+        title: "Evoluiu (Ao Vivo)",
+        artistName: "MC Kevin O Chris",
+        channelTitle: "MC Kevin O Chris VEVO",
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("durationBounds", () => {
   it("uses the 120–420s window by default", () => {
     expect(durationBounds()).toEqual({ min: 120, max: 420 });
@@ -279,17 +316,18 @@ describe("fetchGenreVideos", () => {
     );
   }
 
-  it("returns embeddable genre videos (skipping lyrics) and persists them", async () => {
+  it("returns embeddable phonk videos (skipping lyrics and unrelated uploads) and persists them", async () => {
     stubYouTube();
     const videos = await fetchGenreVideos("brazilian-fill-1", ["Brazilian Funk phonk"], 12);
 
-    expect(videos).toHaveLength(2);
-    expect(videos.map((v) => v.videoId)).toEqual(["g1", "g3"]);
+    // "Drift Jean Challenge" shares the word "drift" but has no phonk signal
+    // and is not an official upload — it must never enter the fill pool.
+    expect(videos.map((v) => v.videoId)).toEqual(["g1"]);
     expect(videos.every((v) => v.subgenre === "brazilian-fill-1")).toBe(true);
     expect(videos.every((v) => v.embeddable)).toBe(true);
     expect(videos[0].artistName).toBe("Br Funk"); // parsed from "- Topic" channel
     expect(videos[0].thumbnail).toBe("https://i.ytimg.com/vi/g1/hqdefault.jpg"); // reconstructed
-    expect(dbMock.upsertSong).toHaveBeenCalledTimes(2);
+    expect(dbMock.upsertSong).toHaveBeenCalledTimes(1);
     expect(quotaMock.recordUsage).toHaveBeenCalled(); // search + videos.list ledger
   });
 
@@ -313,7 +351,7 @@ describe("fetchGenreVideos", () => {
     expect(await fetchGenreVideos("fill-x2", ["brasil phonk"], 5)).toEqual([]);
   });
 
-  it("keeps official '(Ao Vivo)' songs while dropping mixes and shorts", async () => {
+  it("drops official uploads without a phonk signal (and keeps filtering mixes/shorts)", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL) => {
@@ -362,11 +400,11 @@ describe("fetchGenreVideos", () => {
       }),
     );
 
-    const videos = await fetchGenreVideos("brazilian-fill-4", ["Evoluiu"], 12);
-    // The official "(Ao Vivo)" release (an artist-published song) must surface;
-    // the non-stop mix and the 30s clip are still filtered out.
-    expect(videos.map((v) => v.videoId)).toEqual(["v1"]);
-    expect(videos[0].artistName).toBe("MC Kevin O Chris");
+    const videos = await fetchGenreVideos("brazilian-fill-4", ["MC Kevin O Chris Evoluiu phonk"], 12);
+    // Topic status and a phonk-scoped query are not enough on their own: the
+    // official song has no phonk word in its metadata, so it stays out of feeds.
+    expect(videos.map((v) => v.videoId)).toEqual([]);
+    expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
 
   it("drops mix compilations and shorts that pass the title/duration filters", async () => {
@@ -394,9 +432,9 @@ describe("fetchGenreVideos", () => {
       }),
     );
 
-    const videos = await fetchGenreVideos("brazilian-fill-3", ["Explicit Lover"], 12);
-    expect(videos.map((v) => v.videoId)).toEqual(["m1"]);
-    expect(videos[0].artistName).toBe("Explicit");
+    const videos = await fetchGenreVideos("brazilian-fill-3", ["Explicit Lover brazilian phonk"], 12);
+    expect(videos.map((v) => v.videoId)).toEqual([]);
+    expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
 
   it("returns empty when the live search returns no items", async () => {
@@ -411,6 +449,47 @@ describe("fetchGenreVideos", () => {
     );
     const videos = await fetchGenreVideos("fill-lyrics", ["Something"], 12);
     expect(videos).toHaveLength(0);
+  });
+
+  it("does not spend a search call for a query with no phonk signal", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const videos = await fetchQueryVideos("pop hits 2026", 12, "brazilian");
+
+    expect(videos).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(dbMock.upsertSong).not.toHaveBeenCalled();
+  });
+
+  it("drops unrelated uploads even when the query itself is phonk-scoped", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = new URL(String(input));
+        const isSearch = url.pathname.endsWith("/search");
+        const body = isSearch
+          ? {
+              items: [
+                { id: { videoId: "p1" }, snippet: { title: "Envolver", channelId: "c1", channelTitle: "Anitta - Topic" } },
+                { id: { videoId: "p2" }, snippet: { title: "Pop Star Interview", channelId: "c2", channelTitle: "Fan Channel" } },
+              ],
+            }
+          : {
+              items: [
+                { id: "p1", snippet: { title: "Envolver", channelId: "c1", channelTitle: "Anitta - Topic" }, contentDetails: { duration: "PT3M20S" }, status: { embeddable: true } },
+                { id: "p2", snippet: { title: "Pop Star Interview", channelId: "c2", channelTitle: "Fan Channel" }, contentDetails: { duration: "PT3M20S" }, status: { embeddable: true } },
+              ],
+            };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+
+    const videos = await fetchQueryVideos("Brazilian phonk", 12, "brazilian");
+    // "Envolver" is an official upload but carries no phonk signal, so it must
+    // not become a genre-fill candidate just because the query was scoped.
+    expect(videos.map((v) => v.videoId)).toEqual([]);
+    expect(dbMock.upsertSong).not.toHaveBeenCalled();
   });
 
   it("returns empty when the daily quota is exhausted mid search", async () => {
@@ -441,7 +520,7 @@ describe("fetchGenreVideos", () => {
       ),
     );
 
-    const videos = await fetchQueryVideos("Rate Limited", 12, "brazilian");
+    const videos = await fetchQueryVideos("Phonk Rate Limited", 12, "brazilian");
     expect(videos).toHaveLength(0);
     expect(dbMock.upsertSong).not.toHaveBeenCalled();
     // The tracker charges the key's headroom so the next request stops early
@@ -564,9 +643,15 @@ describe("resolveSongVideo", () => {
       }),
     );
 
-    const video = await resolveSongVideo("Funk Banger", "Br Funk");
+    const video = await resolveSongVideo("Funk Banger", "Br Funk", "brazilian");
     expect(video?.videoId).toBe("live1");
+    expect(video?.subgenre).toBe("brazilian");
     expect(dbMock.upsertSong).toHaveBeenCalledTimes(1);
+    // A song lookup is a playback restore, never a discovery: persist it
+    // without a genre tag even when the caller supplied one.
+    expect(dbMock.upsertSong).toHaveBeenCalledWith(
+      expect.objectContaining({ videoId: "live1", source: "playback", genreTag: null }),
+    );
     expect(redisMock.ytRedis.cacheSet).toHaveBeenCalledWith(expect.stringMatching(/^search:/), "live1", SEARCH_CACHE_TTL);
   });
 

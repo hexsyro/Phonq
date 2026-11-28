@@ -24,7 +24,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { Album, Artist, Radio, Track, TracksParams } from "@/lib/jamendo";
 import * as jamendo from "@/lib/jamendo";
 import { prisma } from "@/lib/prisma";
-import { classifyTrack, getSubgenre, PHONK_FAMILY_QUERY_TAGS, PHONK_SUBGENRES } from "@/lib/phonk-genres";
+import { classifyTrack, getSubgenre, hasPhonkSignal, PHONK_FAMILY_QUERY_TAGS, PHONK_SUBGENRES } from "@/lib/phonk-genres";
 import { FEATURED_TRACKS } from "@/content/featured-tracks";
 import type { FeaturedTrack } from "@/content/featured-types";
 import * as youtube from "@/lib/youtube";
@@ -234,7 +234,9 @@ async function enrichWithCachedTags(tracks: Track[]): Promise<Track[]> {
     const cached = byId.get(track.id);
     if (!cached) return track;
     const merged = unionTags(track.tags, cached.split(/\s+/).filter(Boolean));
-    return { ...track, tags: merged, subgenre: classifyTrack({ ...track, tags: merged })?.slug ?? track.subgenre ?? null };
+    // Never keep a stale classification when the merged metadata no longer
+    // passes the phonk gate — cached tags can be edited upstream.
+    return { ...track, tags: merged, subgenre: classifyTrack({ ...track, tags: merged })?.slug ?? null };
   });
 }
 
@@ -424,7 +426,39 @@ const staticRadios: Radio[] = PHONK_SUBGENRES.map((subgenre) => ({
 /** Convert a cached YouTube video into a `Track` for playback via the IFrame
  * Player API. Kept on the Jamendo `Track` shape so the whole app (queue,
  * favorites, playlists, player bar) treats both sources identically. */
-function youtubeToTrack(video: YouTubeVideo): Track {
+/** Derive a display/curation subgenre from a phonk-scoped query or subgenre
+ * slug. Non-phonk words are scoped with "phonk" so a user query like
+ * "Brodyaga Funk" lands in a phonk bucket instead of being rejected. */
+function deriveSubgenre(query: string, title = query): string | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+  const scoped = hasPhonkSignal(trimmed) ? trimmed : `${trimmed} phonk`;
+  return classifyTrack({ name: title, tags: [scoped] })?.slug ?? null;
+}
+
+/**
+ * Convert a YouTube video for discovery or for a user-library lookup.
+ *
+ * Discovery requires the video's own metadata to pass the phonk gate: a
+ * phonk-scoped query or a Topic/VEVO channel is not enough. Library lookups
+ * (`{ library: true }`) deliberately keep the saved/derived metadata so a
+ * favorited or played track still renders even when it wouldn't pass curation.
+ */
+function youtubeToTrack(video: YouTubeVideo, opts: { library?: boolean } = {}): Track {
+  const title = video.title ?? "";
+  const signalText = `${title} ${video.artistName ?? ""} ${video.channelTitle ?? ""}`;
+  const hasSignal = hasPhonkSignal(signalText);
+  const discoverySource =
+    video.source === "search" || video.source === "playlist" || video.source === "channel";
+  const declared = video.subgenre && getSubgenre(video.subgenre)?.slug;
+  const classified = classifyTrack({ name: title, artistName: video.artistName })?.slug ?? null;
+  // Playback rows never become discoveries, but library mode restores them
+  // with whatever subgenre the saved row already had.
+  const subgenre = opts.library
+    ? declared ?? classified
+    : discoverySource && hasSignal
+      ? declared ?? classified
+      : null;
   return {
     id: `yt:${video.videoId}`,
     name: video.title,
@@ -442,14 +476,14 @@ function youtubeToTrack(video: YouTubeVideo): Track {
     bpm: null,
     speed: null,
     vocalInstrumental: null,
-    tags: video.subgenre ? [video.subgenre] : [],
+    tags: subgenre ? [subgenre] : [],
     popularityWeek: 0,
     popularityTotal: 0,
     listensTotal: 0,
     downloadsTotal: 0,
     releaseDate: null,
     audioDownloadAllowed: false,
-    subgenre: video.subgenre,
+    subgenre,
     source: "youtube",
     videoId: video.videoId,
     videoThumbnail: video.thumbnail,
@@ -464,14 +498,16 @@ export async function resolveYouTubeForTrack(
   if (track.source === "youtube") return track as Track;
   const video = await youtube.resolveSongVideo(track.name, track.artistName, subgenre ?? track.subgenre ?? undefined);
   if (!video) return null;
-  return youtubeToTrack(video);
+  // Explicit lookup: restore the requested song even when its metadata would
+  // not pass the discovery gate. The resolver persists it as playback-only.
+  return youtubeToTrack(video, { library: true });
 }
 
 /** Cached YouTube videos for a subgenre, converted to `Track`s (genre-gap fill). */
 export async function fetchYouTubeFill(subgenre: string, limit = 12): Promise<Track[]> {
   if (!getSubgenre(subgenre)) return [];
   const videos = await youtube.fetchCachedSubgenreVideos(subgenre, limit);
-  return videos.map(youtubeToTrack).slice(0, limit);
+  return curatedTracks(videos.map((video) => youtubeToTrack(video)), { subgenre }).slice(0, limit);
 }
 
 /** Cached, subgenre-agnostic YouTube tracks (query-discovered during search fill
@@ -479,7 +515,7 @@ export async function fetchYouTubeFill(subgenre: string, limit = 12): Promise<Tr
 export async function fetchGeneralYouTubeFill(limit = 12): Promise<Track[]> {
   if (limit <= 0) return [];
   const videos = await youtube.fetchCachedGeneralVideos(limit);
-  return videos.map(youtubeToTrack).slice(0, limit);
+  return curatedTracks(videos.map((video) => youtubeToTrack(video)), {}).slice(0, limit);
 }
 
 /** Runtime genre-gap fill: search YouTube live (budget-gated, at most once per
@@ -489,11 +525,15 @@ export async function fetchYouTubeLiveFill(subgenre: string, limit = 12): Promis
   if (limit <= 0) return [];
   const sp = getSubgenre(subgenre);
   if (!sp) return [];
-  const queries = [`${sp.name} phonk`, sp.name, ...sp.keywords.slice(0, 2)]
-    .filter((q, i, arr) => q.trim() && arr.indexOf(q) === i)
+  // Every query must stay phonk-scoped. Bare subgenre keywords like "groove",
+  // "jazz", "lofi" or "trap" name entire non-phonk genres on YouTube and were
+  // how unrelated official uploads entered the pool.
+  const queries = [sp.name, ...sp.keywords.slice(0, 2)]
+    .map((q) => (hasPhonkSignal(q) ? q.trim() : `${q.trim()} phonk`))
+    .filter((q, i, arr) => q && arr.indexOf(q) === i)
     .slice(0, 3);
   const videos = await youtube.fetchGenreVideos(subgenre, queries, limit);
-  return videos.map(youtubeToTrack);
+  return curatedTracks(videos.map((video) => youtubeToTrack(video)), { subgenre });
 }
 
 /** Runtime search fill: when Jamendo can't match a user's query (e.g. "Brodyaga
@@ -503,7 +543,11 @@ export async function fetchYouTubeLiveFill(subgenre: string, limit = 12): Promis
 export async function fetchYouTubeQueryFill(query: string, limit = 12, subgenre?: string): Promise<Track[]> {
   if (limit <= 0) return [];
   const videos = await youtube.fetchQueryVideos(query, limit, subgenre);
-  return videos.map(youtubeToTrack);
+  const querySubgenre = deriveSubgenre(subgenre ?? query, query);
+  return curatedTracks(
+    videos.map((video) => youtubeToTrack({ ...video, subgenre: video.subgenre ?? querySubgenre })),
+    { subgenre },
+  ).slice(0, limit);
 }
 
 /**
@@ -548,7 +592,11 @@ interface QueryOptions {
  */
 function curatedTracks<T extends Track>(tracks: T[], opts: { subgenre?: string }): T[] {
   return tracks.filter((track) => {
-    const slug = track.subgenre ?? classifyTrack(track)?.slug ?? null;
+    // Never trust an unknown or stale declared slug. Every provider in this
+    // codebase derives `subgenre` through the shared gate before setting it,
+    // so a declared valid slug is safe; otherwise re-derive from metadata.
+    const declared = track.subgenre && getSubgenre(track.subgenre)?.slug;
+    const slug = declared ?? classifyTrack(track)?.slug ?? null;
     if (slug == null) return false;
     if (opts.subgenre && slug !== opts.subgenre) return false;
     return true;
@@ -688,7 +736,9 @@ export async function fetchTracks(params: TracksParams = {}): Promise<Track[]> {
   try {
     if (byId) {
       const tracks = await jamendo.fetchTracks({ ids: opts.ids, limit: opts.limit });
-      await cacheTracks(tracks);
+      // A saved track must always resolve, but its metadata must not poison the
+      // shared discovery cache when it doesn't pass the phonk gate.
+      await cacheTracks(tracks.filter((track) => classifyTrack(track) != null));
       await writeSuccessStatus();
       return tracks;
     }
@@ -759,7 +809,7 @@ export async function fetchTrack(id: string): Promise<Track | null> {
   id = normalizeTrackId(id);
   if (id.startsWith("yt:")) {
     const [video] = await youtube.fetchVideosByIds([id.slice(3)]);
-    return video ? youtubeToTrack(video) : null;
+    return video ? youtubeToTrack(video, { library: true }) : null;
   }
   if (id.startsWith("ccm:")) {
     // ccMixter is an optional provider. Its outage must not 500 a track page.
@@ -793,7 +843,7 @@ export async function fetchTracksByIds(ids: string[]): Promise<Track[]> {
   }
   if (youtubeIds.length > 0) {
     const videos = await youtube.fetchVideosByIds(youtubeIds.map((id) => id.slice(3)));
-    for (const track of videos.map(youtubeToTrack)) byId.set(track.id, track);
+    for (const track of videos.map((video) => youtubeToTrack(video, { library: true }))) byId.set(track.id, track);
   }
   if (ccMixterIds.length > 0) {
     // A ccMixter outage must not break favorites/history/playlists that also
@@ -809,35 +859,11 @@ export async function fetchTracksByIds(ids: string[]): Promise<Track[]> {
   return unique.map((id) => byId.get(id)).filter((track): track is Track => track != null);
 }
 
-/** Phonk-distinctive words used to recognize phonk radios (unlike
- * `PHONK_FAMILY_QUERY_TAGS`, this deliberately excludes broad words such as
- * "metal", "funk", "wave" or "bass" that also name unrelated radios). */
-const PHONK_RADIO_WORDS = new Set([
-  "phonk",
-  "drift",
-  "memphis",
-  "cowbell",
-  "drill",
-  "trap",
-  "brazilian",
-  "baile",
-  "mandelao",
-  "g-funk",
-  "phonkwave",
-  "hyperphonk",
-  "hyperpop",
-  "plugg",
-  "jungle",
-  "dnb",
-  "breakbeat",
-]);
-
+/** Radios must carry a phonk-distinctive signal. Broad genre radios named
+ * "trap", "dnb", "jungle", "metal", "funk" or "bass" are not Phonq radios. */
 function isPhonkRadio(radio: Radio): boolean {
-  return [radio.displayName, radio.name, "type" in radio ? String((radio as Radio & { type?: string }).type) : ""]
-    .join(" ")
-    .toLowerCase()
-    .split(/\s+/)
-    .some((word) => PHONK_RADIO_WORDS.has(word) || word.startsWith("phonk"));
+  const type = "type" in radio ? String((radio as Radio & { type?: string }).type) : "";
+  return hasPhonkSignal(`${radio.displayName} ${radio.name} ${type}`);
 }
 
 async function readCachedRadios(): Promise<Radio[]> {
@@ -927,7 +953,7 @@ export async function searchTracks(query: string, limit = 30, subgenre?: string)
     } catch {
       /* optional provider — never affect Jamendo catalog health */
     }
-    return merged;
+    return curatedTracks(merged, { subgenre }).slice(0, limit);
   };
   try {
     const tags = subgenre ? (getSubgenre(subgenre)?.jamendoTags ?? PHONK_FAMILY_QUERY_TAGS) : PHONK_FAMILY_QUERY_TAGS;
@@ -970,7 +996,7 @@ export async function fetchSubgenreTracks(slug: string, limit = 24): Promise<Tra
   // `fetchTracks` already runs fillCatalogGaps, whose final step is the same
   // ccMixter fill. Calling it again here would duplicate the API request and
   // churn result ordering for the same short page.
-  return tracks.slice(0, limit);
+  return curatedTracks(tracks, { subgenre: slug }).slice(0, limit);
 }
 
 /** Deduplicate tracks by id so cached seed and live-search fill never double-list. */
@@ -996,9 +1022,13 @@ async function fillCatalogGaps(
   opts: { limit: number; subgenre?: string; query?: string; offset?: number },
 ): Promise<Track[]> {
   if (opts.limit <= 0) return [];
-  if (tracks.length >= opts.limit) return tracks.slice(0, opts.limit);
+  // Fillers are merged after the initial provider curation, so the final list
+  // must be curated again — otherwise a stale YouTube row can slip into a feed
+  // through the gap-fill path.
+  const curatedInput = curatedTracks(tracks, { subgenre: opts.subgenre });
+  if (curatedInput.length >= opts.limit) return curatedInput.slice(0, opts.limit);
 
-  let merged = tracks;
+  let merged = curatedInput;
   const short = () => opts.limit - merged.length;
 
   const seed = opts.subgenre ? await fetchYouTubeFill(opts.subgenre, short()) : await fetchGeneralYouTubeFill(short());
@@ -1030,7 +1060,7 @@ async function fillCatalogGaps(
     }
   }
 
-  return merged.slice(0, opts.limit);
+  return curatedTracks(merged, { subgenre: opts.subgenre }).slice(0, opts.limit);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1151,7 +1181,9 @@ export async function fetchArtistTracks(artistId: string, artistName = "", limit
     try {
       const tracks = await fetchAllArtistTracks(artistId, limit);
       if (tracks.length > 0) {
-        await cacheTracks(tracks);
+        // Discographies may contain non-phonk songs. Return them as requested,
+        // but only cache rows that can survive the phonk gate.
+        await cacheTracks(curatedTracks(tracks, {}));
         await writeSuccessStatus();
         return tracks;
       }
@@ -1262,7 +1294,7 @@ export async function fetchAlbumTracks(albumId: string, limit = 50): Promise<Tra
         offset += JAMENDO_PAGE_SIZE;
       }
       if (out.length > 0) {
-        await cacheTracks(out);
+        await cacheTracks(curatedTracks(out, {}));
         await writeSuccessStatus();
         return out;
       }

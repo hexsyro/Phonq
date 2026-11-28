@@ -14,6 +14,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { classifyTrack } from "../src/lib/phonk-genres";
+
 const BASE_URL = "https://api.jamendo.com/v3.0";
 const TARGET_COUNT = 300;
 
@@ -97,33 +99,37 @@ async function main(): Promise<void> {
     offset += batch.length;
   }
 
-  const tracks = [...seen.values()]
-    .slice(0, TARGET_COUNT)
-    .map((t) => ({
-      id: String(t.id),
-      name: t.name || "Untitled",
-      duration: Math.round(toNumber(t.duration)),
-      artistId: String(t.artist_id ?? ""),
-      artistName: t.artist_name || "Unknown Artist",
-      albumId: String(t.album_id ?? ""),
-      albumName: t.album_name || "Unknown Album",
-      audioUrl: t.audio ?? "",
-      downloadUrl: t.audiodownload ?? "",
-      image: t.image || null,
-      imageSmall: t.image_small || null,
-      licenseName: t.license_name ?? null,
-      genre: t.musicinfo?.genre ?? null,
-      bpm: typeof t.musicinfo?.bpm === "number" ? t.musicinfo.bpm : null,
-      speed: t.musicinfo?.speed ?? null,
-      vocalInstrumental: t.musicinfo?.vocalinstrumental ?? null,
-      tags: (t.tags ?? "").split(/\s+/).filter(Boolean),
-      popularityWeek: toNumber(t.stats?.popularity_week),
-      popularityTotal: toNumber(t.stats?.popularity_total),
-      listensTotal: toNumber(t.stats?.listens_total),
-      downloadsTotal: toNumber(t.stats?.downloads_total),
-      releaseDate: t.releasedate ?? null,
-      audioDownloadAllowed: Boolean(t.audiodownload_allowed),
-    }))
+  const normalized = [...seen.values()].slice(0, TARGET_COUNT).map((t) => ({
+    id: String(t.id),
+    name: t.name || "Untitled",
+    duration: Math.round(toNumber(t.duration)),
+    artistId: String(t.artist_id ?? ""),
+    artistName: t.artist_name || "Unknown Artist",
+    albumId: String(t.album_id ?? ""),
+    albumName: t.album_name || "Unknown Album",
+    audioUrl: t.audio ?? "",
+    downloadUrl: t.audiodownload ?? "",
+    image: t.image || null,
+    imageSmall: t.image_small || null,
+    licenseName: t.license_name ?? null,
+    genre: t.musicinfo?.genre ?? null,
+    bpm: typeof t.musicinfo?.bpm === "number" ? t.musicinfo.bpm : null,
+    speed: t.musicinfo?.speed ?? null,
+    vocalInstrumental: t.musicinfo?.vocalinstrumental ?? null,
+    tags: (t.tags ?? "").split(/\s+/).filter(Boolean),
+    popularityWeek: toNumber(t.stats?.popularity_week),
+    popularityTotal: toNumber(t.stats?.popularity_total),
+    listensTotal: toNumber(t.stats?.listens_total),
+    downloadsTotal: toNumber(t.stats?.downloads_total),
+    releaseDate: t.releasedate ?? null,
+    audioDownloadAllowed: Boolean(t.audiodownload_allowed),
+  }));
+
+  // The static snapshot is the last-resort catalog fallback; never bake an
+  // unclassified upstream result into it. The same gate used by live feeds
+  // decides which Jamendo rows are really phonk.
+  const tracks = normalized
+    .filter((t) => classifyTrack(t) != null)
     .sort((a, b) => b.popularityWeek - a.popularityWeek);
 
   if (tracks.length === 0) throw new Error("No tracks returned — is the API reachable?");

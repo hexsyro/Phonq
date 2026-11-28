@@ -4,6 +4,7 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { prisma } from "@/lib/prisma";
 
+import { hasPhonkSignal } from "@/lib/phonk-genres";
 import type { YouTubeVideo } from "@/lib/youtube";
 
 /**
@@ -112,6 +113,13 @@ function songToVideo(row: {
   };
 }
 
+/** Defense in depth for discovery reads: a legacy `source: "search"` row can
+ * still carry a genre tag written before the candidate gate existed. Re-check
+ * its own metadata so old official uploads cannot re-enter a curated feed. */
+function hasDiscoverySignal(row: { title: string; artist: string; channelTitle: string | null }): boolean {
+  return hasPhonkSignal(`${row.title} ${row.artist} ${row.channelTitle ?? ""}`);
+}
+
 /** Best-effort: persist a YouTube video into the `songs` catalog. */
 export async function upsertSong(input: SongInput): Promise<void> {
   try {
@@ -152,7 +160,8 @@ export async function upsertSong(input: SongInput): Promise<void> {
  * Record a client-reported playback WITHOUT treating browser metadata as an API
  * refresh. Prisma's `@updatedAt` would move `cached_at` on every upsert, which
  * would make the 30-day retention window meaningless; this raw upsert updates
- * only playback freshness and leaves `cached_at` untouched for existing rows.
+ * only playback freshness. Existing rows keep their API-verified metadata,
+ * source and genre tag, so a browser cannot promote a saved song into a feed.
  */
 export async function upsertPlayedSong(input: SongInput): Promise<void> {
   try {
@@ -167,14 +176,6 @@ export async function upsertPlayedSong(input: SongInput): Promise<void> {
         ${input.qualityScore}, ${input.embedStatus}, ${input.source}, ${now}, ${now}
       )
       ON CONFLICT (video_id) DO UPDATE SET
-        title = EXCLUDED.title,
-        artist = EXCLUDED.artist,
-        channel_id = EXCLUDED.channel_id,
-        channel_title = EXCLUDED.channel_title,
-        duration_sec = EXCLUDED.duration_sec,
-        quality_score = EXCLUDED.quality_score,
-        embed_status = EXCLUDED.embed_status,
-        source = EXCLUDED.source,
         last_played_at = EXCLUDED.last_played_at
     `;
   } catch (err) {
@@ -196,25 +197,32 @@ export async function findSongByVideoId(videoId: string): Promise<YouTubeVideo |
 export async function findSongsByGenre(genreTag: string, limit = 24): Promise<YouTubeVideo[]> {
   try {
     const rows = await ytDb.song.findMany({
-      where: { genreTag, embedStatus: true },
+      // Playback/history rows must stay resolvable by id, but must never be
+      // discovered as genre-fill candidates from client-supplied metadata.
+      where: { genreTag, embedStatus: true, source: { not: "playback" } },
       orderBy: { cachedAt: "desc" },
       take: limit,
     });
-    return rows.map(songToVideo);
+    return rows.filter(hasDiscoverySignal).map(songToVideo);
   } catch {
     return [];
   }
 }
 
-/** Cached subgenre-agnostic songs (the general fill pool). */
+/**
+ * Cached subgenre-agnostic songs (the general fill pool).
+ * `source: "playback"` rows come from history/lookup restores with client- or
+ * API-supplied metadata — they must stay resolvable by id but never become
+ * discovery candidates for unrelated feeds.
+ */
 export async function findGeneralSongs(limit = 12): Promise<YouTubeVideo[]> {
   try {
     const rows = await ytDb.song.findMany({
-      where: { genreTag: null, embedStatus: true },
+      where: { genreTag: null, embedStatus: true, source: { not: "playback" } },
       orderBy: { cachedAt: "desc" },
       take: Math.max(limit * 2, 20),
     });
-    return rows.map(songToVideo);
+    return rows.filter(hasDiscoverySignal).map(songToVideo);
   } catch {
     return [];
   }

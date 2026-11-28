@@ -82,20 +82,24 @@ export async function POST(request: Request) {
     }
   }
 
-  // Keep played YouTube videos resolvable (see the comment above).
+  // Keep played YouTube videos resolvable (see the comment above). The browser
+  // payload is untrusted: only accept a valid YouTube id matching the saved
+  // track, and mark the row as a playback restore so it can never be promoted
+  // into the general discovery pool by a client-supplied title.
   const yt = body.trackId.startsWith("yt:") ? body.youtube : undefined;
-  if (yt?.videoId) {
+  const videoId = yt?.videoId;
+  if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId) && body.trackId === `yt:${videoId}`) {
     void upsertPlayedSong({
-      videoId: yt.videoId,
-      title: yt.title ?? `Phonq track ${yt.videoId}`,
-      artist: yt.artist ?? "Unknown Artist",
-      channelId: yt.channelId ?? null,
-      channelTitle: yt.channelTitle ?? yt.artist ?? null,
-      durationSec: Math.max(0, Math.round(Number(yt.durationSec) || 0)),
+      videoId,
+      title: yt?.title ?? `Phonq track ${videoId}`,
+      artist: yt?.artist ?? "Unknown Artist",
+      channelId: yt?.channelId ?? null,
+      channelTitle: yt?.channelTitle ?? yt?.artist ?? null,
+      durationSec: Math.max(0, Math.round(Number(yt?.durationSec) || 0)),
       genreTag: null,
       qualityScore: 30,
       embedStatus: true,
-      source: "search",
+      source: "playback",
       lastPlayedAt: new Date(),
     });
   }

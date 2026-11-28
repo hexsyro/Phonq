@@ -14,6 +14,7 @@
  */
 import "dotenv/config";
 
+import { getSubgenre, PHONK_SUBGENRES } from "../src/lib/phonk-genres";
 import { hasYouTubeKey } from "../src/lib/youtube-quota";
 import { seedFromPlaylist } from "../src/lib/youtube";
 
@@ -37,6 +38,12 @@ async function main(): Promise<void> {
   }
   if (!playlistId || !subgenre) {
     console.error("Usage: npm run sync:youtube -- --playlist=<playlistId> --subgenre=<slug> [--max=200]");
+    process.exit(1);
+  }
+  if (!getSubgenre(subgenre)) {
+    console.error(
+      `Unknown subgenre "${subgenre}". Use one of: ${PHONK_SUBGENRES.map((s) => s.slug).join(", ")}`,
+    );
     process.exit(1);
   }
 

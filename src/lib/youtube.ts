@@ -1,6 +1,7 @@
 import "server-only";
 
 import ytRedis from "@/lib/yt-redis";
+import { hasPhonkSignal, normalizeSignalText } from "@/lib/phonk-genres";
 import {
   UNIT_COST,
   dailyQuotaLimit,
@@ -702,11 +703,16 @@ async function searchAndCache(
     // videos.list reports the raw channel title as artist (e.g. "Artist -
     // Topic"); prefer the parsed artist from the real video title.
     artistName: parseTitle(best.title, best.channelTitle).artistName || artistName,
+    // The caller's subgenre is display-only for this resolved song. It is not
+    // evidence that the video is phonk: persisting it would promote an
+    // arbitrary lookup into a curated genre fill pool.
     subgenre: subgenre ?? null,
-    source: "search",
+    source: "playback",
   };
 
-  await persistSong(video, winnerQuality(best.score));
+  // Always persist lookups as playback rows with no genre tag. The returned
+  // `video` keeps the requested subgenre for the current song's UI only.
+  await persistSong({ ...video, subgenre: null }, winnerQuality(best.score));
   video.thumbnail = thumbnailFor(video.videoId);
   return { kind: "hit", video };
 }
@@ -816,8 +822,37 @@ function pruneOlderThan(map: Map<string, number>, maxAgeMs: number): void {
 }
 
 /** Skip low-quality "lyrics" results (no audio of their own). */
-function isLyricResult(title: string | undefined, channelTitle: string | undefined): boolean {
+function isLyricResult(title: string | undefined, channelTitle: string | null | undefined): boolean {
   return /lyric(s)?/i.test(`${title ?? ""} ${channelTitle ?? ""}`);
+}
+
+/**
+ * Known phonk artist names that legitimately surface without the word "phonk"
+ * in their query/title (e.g. the Russian phonk artist Brodyaga). Used only to
+ * decide whether an arbitrary user query may trigger a YouTube fill — not to
+ * classify tracks, where a tighter signal set is required.
+ */
+const PHONK_QUERY_ARTIST_HINTS = ["brodyaga", "suicideboys"];
+
+function isPhonkDiscoveryQuery(query: string): boolean {
+  const normalized = normalizeSignalText(query);
+  return (
+    hasPhonkSignal(normalized) ||
+    PHONK_QUERY_ARTIST_HINTS.some((hint) => new RegExp(`\\b${hint}\\b`).test(normalized))
+  );
+}
+
+/**
+ * Video-level phonk check for every YouTube discovery path. `videoCategoryId=10`
+ * only means "music", and a phonk-scoped query still returns unrelated official
+ * uploads. Topic/VEVO status is NOT a phonk signal by itself — it was the main
+ * way full pop songs leaked into Brazilian/rare phonk feeds. A candidate must
+ * carry a phonk-distinctive word in its own metadata; explicit song lookups
+ * (favorites/history) use a separate library path instead of this gate.
+ */
+export function isPhonkVideoCandidate(video: Pick<YouTubeVideo, "title" | "artistName" | "channelTitle">): boolean {
+  const text = `${video.title ?? ""} ${video.artistName ?? ""} ${video.channelTitle ?? ""}`;
+  return hasPhonkSignal(text);
 }
 
 /** Rank candidates for a genre (not a specific song): prefer auto-generated
@@ -879,6 +914,7 @@ export async function fetchGenreVideos(
         if (!title) return false;
         if (isLyricResult(title, item.snippet?.channelTitle)) return false;
         if (isBlacklistedTitle(title)) return false; // junk: mixes, compilations, 1-hour re-ups…
+        if (!isPhonkVideoCandidate({ title, artistName: "", channelTitle: item.snippet?.channelTitle ?? null })) return false;
         return true;
       })
       .sort((a, b) => genreCandidateScore(b) - genreCandidateScore(a))
@@ -889,6 +925,7 @@ export async function fetchGenreVideos(
     for (const meta of metas) {
       if (!meta.embeddable) continue;
       if (meta.duration <= buckets.min || meta.duration >= buckets.max) continue;
+      if (!isPhonkVideoCandidate(meta)) continue;
       if (seenIds.has(meta.videoId)) continue;
       seenIds.add(meta.videoId);
       const track: YouTubeVideo = {
@@ -921,6 +958,10 @@ export async function fetchGenreVideos(
 export async function fetchQueryVideos(query: string, limit = 12, subgenre?: string): Promise<YouTubeVideo[]> {
   const q = query.trim();
   if (!hasYouTubeKey() || !runtimeFillEnabled() || limit <= 0 || !q) return [];
+  // Arbitrary user text is not a catalog query. Without a phonk signal (or a
+  // known phonk artist hint) we don't even spend a search call: otherwise any
+  // "pop songs" search would seed the general YouTube fill pool via cached rows.
+  if (!isPhonkDiscoveryQuery(q)) return [];
   if (!(await claimSharedSlot("query", q, LIVE_FILL_TTL_SECONDS))) return [];
 
   const data = await ytGet<SearchResponse>(
@@ -945,6 +986,7 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
       if (!title) return false;
       if (isLyricResult(title, item.snippet?.channelTitle)) return false;
       if (isBlacklistedTitle(title)) return false; // junk: mixes, compilations, 1-hour re-ups…
+      if (!isPhonkVideoCandidate({ title, artistName: "", channelTitle: item.snippet?.channelTitle ?? null })) return false;
       return true;
     })
     .sort((a, b) => genreCandidateScore(b) - genreCandidateScore(a))
@@ -957,6 +999,7 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
   for (const meta of metas) {
     if (!meta.embeddable) continue;
     if (meta.duration <= buckets.min || meta.duration >= buckets.max) continue;
+    if (!isPhonkVideoCandidate(meta)) continue;
     if (seenIds.has(meta.videoId)) continue;
     seenIds.add(meta.videoId);
     const track: YouTubeVideo = {
@@ -1015,6 +1058,10 @@ export async function seedFromPlaylist(
       const chunk = ids.slice(i, i + 50);
       const metas = await videosList(chunk);
       for (const video of metas) {
+        // A playlist is a discovery source too: never tag an unrelated upload
+        // as a curated subgenre just because it is in the same playlist.
+        if (!isPhonkVideoCandidate(video)) continue;
+        if (isBlacklistedTitle(video.title) || isLyricResult(video.title, video.channelTitle)) continue;
         const track: YouTubeVideo = {
           ...video,
           thumbnail: thumbnailFor(video.videoId),
@@ -1073,8 +1120,10 @@ export async function fetchVideosByIds(videoIds: string[]): Promise<YouTubeVideo
   if (missing.length === 0) return [...songs, ...cached];
 
   // Still missing: fetch live metadata via the 1-unit-per-50-ids videos.list
-  // endpoint and persist the winners so later lookups are free reads.
-  const live = await videosList(missing);
+  // endpoint and persist the winners so later lookups are free reads. These are
+  // library-restoration lookups, not discoveries: mark them `playback` so they
+  // never enter the general fill pool for unrelated feed tracks.
+  const live = (await videosList(missing)).map((video) => ({ ...video, source: "playback" }));
   for (const video of live) {
     await persistSong(video, channelQuality(video.channelTitle));
   }

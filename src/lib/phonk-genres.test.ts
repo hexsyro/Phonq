@@ -27,9 +27,27 @@ describe("classifyTrack", () => {
       ["Smooth Jazz", ["jazz", "smooth"]],
       ["Synthwave Dreams", ["wave", "synthwave"]],
       ["Chill Vibes", ["chill", "ambient"]],
+      ["Trapped in the Game", ["trap"]],
+      ["Mouse Trap", ["trap", "drill"]],
+      ["Drift Jean Challenge", ["drift"]],
+      ["Memphis Blues", ["memphis", "blues"]],
+      ["Cowbell Sample Pack", ["cowbell", "sample"]],
+      ["Brazilian Metal", ["brazilian", "metal"]],
+      ["Brazilian Bass", ["brazilian", "bass"]],
+      ["Baile", ["music"]],
+      ["Hyperpop Anthem", ["hyperpop", "pop"]],
+      ["Jungle Drum Loop", ["jungle", "breakbeat"]],
+      ["DnB Essentials", ["dnb", "drum and bass"]],
+      ["House Party", ["house", "dance"]],
     ])('rejects "%s" %j', (name, tags) => {
       expect(classifyTrack({ name, tags })).toBeNull();
     });
+  });
+
+  it("normalizes punctuation and accents before matching", () => {
+    expect(classifyTrack({ name: "Tamborzão", tags: ["brazil"] })?.slug).toBe("brazilian");
+    expect(classifyTrack({ name: "G-Phonk Banger" })?.slug).toBe("g-phonk");
+    expect(classifyTrack({ name: "phonk.wave" })?.slug).toBe("wave");
   });
 
   it("still classifies core subgenres correctly", () => {

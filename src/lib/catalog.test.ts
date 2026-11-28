@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FEATURED_TRACKS } from "@/content/featured-tracks";
-import { PHONK_SUBGENRES } from "@/lib/phonk-genres";
+import { classifyTrack, PHONK_SUBGENRES } from "@/lib/phonk-genres";
 
 const mocks = vi.hoisted(() => ({
   jamendo: {
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     searchTracks: vi.fn(),
   },
   youtube: {
+    isTopicChannel: (channelTitle: string | null | undefined) => /- topic$/i.test(channelTitle ?? ""),
     fetchVideosByIds: vi.fn(),
     fetchCachedSubgenreVideos: vi.fn().mockResolvedValue([]),
     fetchCachedGeneralVideos: vi.fn().mockResolvedValue([]),
@@ -72,7 +73,7 @@ vi.mock("@/lib/ccmixter", () => ({
 import * as jamendo from "@/lib/jamendo";
 import * as youtube from "@/lib/youtube";
 import type { Track, Artist, Album } from "@/lib/jamendo";
-import { fetchTracksByIds, fetchTrack, fetchFreshDrops, fetchRadios, fetchSubgenreTracks, fetchTracks, fetchTrendingPhonk, getCatalogStatus, searchTracks, fetchArtist, fetchArtistTracks, fetchSimilarArtists, fetchAlbum, fetchAlbumTracks, groupTracksByAlbum, fetchBrowseArtists, fetchBrowseAlbums, aggregateArtistsFromTracks, aggregateAlbumsFromTracks } from "@/lib/catalog";
+import { fetchTracksByIds, fetchTrack, fetchFreshDrops, fetchRadios, fetchSubgenreTracks, fetchTracks, fetchTrendingPhonk, getCatalogStatus, searchTracks, fetchArtist, fetchArtistTracks, fetchSimilarArtists, fetchAlbum, fetchAlbumTracks, groupTracksByAlbum, fetchBrowseArtists, fetchBrowseAlbums, aggregateArtistsFromTracks, aggregateAlbumsFromTracks, fetchYouTubeQueryFill } from "@/lib/catalog";
 
 // Optional provider defaults: every describe starts with ccMixter unavailable
 // so existing Jamendo/YouTube tests only change when a test opts in.
@@ -109,6 +110,16 @@ const liveTracks = [
     audioDownloadAllowed: true,
   },
 ];
+
+/** The static snapshot deliberately contains old unclassified rows; pick a
+ * track that actually survives the phonk gate for fallback assertions. */
+function firstClassifiedFeatured() {
+  const featured = FEATURED_TRACKS.find((t) =>
+    classifyTrack({ name: t.name, artistName: t.artistName, genre: t.genre, bpm: t.bpm, tags: t.tags }),
+  );
+  if (!featured) throw new Error("test fixture has no phonk-classified featured track");
+  return featured;
+}
 
 describe("catalog fallback ladder", () => {
   beforeEach(() => {
@@ -337,6 +348,26 @@ describe("YouTube id resolution", () => {
     expect(jamendo.fetchTracks).not.toHaveBeenCalled();
   });
 
+  it("restores a non-phonk saved YouTube track by id without curating it", async () => {
+    mocks.youtube.fetchVideosByIds.mockResolvedValue([
+      {
+        videoId: "saved1",
+        title: "Pop Song",
+        artistName: "Pop Artist",
+        duration: 180,
+        thumbnail: null,
+        channelId: "c9",
+        channelTitle: "Pop Artist",
+        embeddable: true,
+        subgenre: null,
+        source: "playback",
+      },
+    ]);
+
+    const track = await fetchTrack("yt:saved1");
+    expect(track).toMatchObject({ id: "yt:saved1", name: "Pop Song", source: "youtube" });
+  });
+
   it("fetchTrack returns null when the YouTube video is gone", async () => {
     mocks.youtube.fetchVideosByIds.mockResolvedValue([]);
     const track = await fetchTrack("yt:missing123");
@@ -530,6 +561,17 @@ describe("ccMixter fallback", () => {
 
     expect(tracks.map((t) => t.id)).toEqual(["100"]);
   });
+
+  it("does not cache a non-phonk track fetched by explicit id", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([
+      { ...liveTracks[0], id: "saved-pop", name: "Pop Song", genre: "pop", tags: ["pop"] },
+    ]);
+
+    const tracks = await fetchTracks({ ids: ["saved-pop"], limit: 1 });
+
+    expect(tracks.map((t) => t.id)).toEqual(["saved-pop"]);
+    expect(mocks.prisma.cachedTrack.upsert).not.toHaveBeenCalled();
+  });
 });
 
 describe("subgenre genre-gap fill", () => {
@@ -543,7 +585,7 @@ describe("subgenre genre-gap fill", () => {
 
   const ytVideo = {
     videoId: "gW1",
-    title: "Brazilian Drift Banger",
+    title: "Brazilian Funk Phonk Banger",
     artistName: "MC Drift",
     duration: 210,
     thumbnail: "https://i.ytimg.com/vi/gW1/mqdefault.jpg",
@@ -587,6 +629,76 @@ describe("subgenre genre-gap fill", () => {
     mocks.youtube.fetchGenreVideos.mockResolvedValue([same]);
     const tracks = await fetchSubgenreTracks("brazilian", 12);
     expect(tracks).toHaveLength(1);
+  });
+
+  it("keeps every live genre query phonk-scoped", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+    await fetchSubgenreTracks("brazilian", 12);
+
+    const queries = vi.mocked(youtube.fetchGenreVideos).mock.calls[0]?.[1] ?? [];
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries.every((q) => /phonk/i.test(q))).toBe(true);
+  });
+
+  it("drops a stale playback row from the genre fill pool", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+    mocks.youtube.fetchCachedSubgenreVideos.mockResolvedValue([
+      {
+        videoId: "stale1",
+        title: "Pop Song",
+        artistName: "Pop Artist",
+        duration: 180,
+        thumbnail: null,
+        channelId: "c9",
+        channelTitle: "Pop Artist",
+        embeddable: true,
+        subgenre: "brazilian",
+        source: "playback",
+      },
+    ]);
+
+    const tracks = await fetchSubgenreTracks("brazilian", 12);
+    expect(tracks.map((t) => t.id)).not.toContain("yt:stale1");
+  });
+
+  it("curates YouTube query-fill rows before surfacing them", async () => {
+    mocks.youtube.fetchQueryVideos.mockResolvedValue([
+      {
+        ...ytVideo,
+        videoId: "query1",
+        title: "Pop Star Interview",
+        artistName: "Fan Channel",
+        channelTitle: "Fan Channel",
+        subgenre: "brazilian",
+        source: "search",
+      },
+    ]);
+
+    const tracks = await fetchYouTubeQueryFill("Brazilian phonk", 5, "brazilian");
+    expect(tracks).toEqual([]);
+  });
+
+  it("re-curates YouTube rows merged into a short generic feed", async () => {
+    mocks.prisma.catalogStatus.findUnique.mockResolvedValue(null);
+    mocks.prisma.cachedTrack.findMany.mockResolvedValue([]);
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+    mocks.youtube.fetchCachedGeneralVideos.mockResolvedValue([
+      {
+        videoId: "generic1",
+        title: "Pop Star Interview",
+        artistName: "Fan Channel",
+        duration: 180,
+        thumbnail: null,
+        channelId: "c9",
+        channelTitle: "Fan Channel",
+        embeddable: true,
+        subgenre: null,
+        source: "search",
+      },
+    ]);
+
+    const tracks = await fetchTracks({ limit: 3 });
+    expect(tracks.map((t) => t.id)).not.toContain("yt:generic1");
   });
 });
 
@@ -831,8 +943,9 @@ describe("artist & album pages", () => {
       mocks.prisma.cachedTrack.findMany.mockRejectedValue(new Error("no database"));
 
       const artists = await fetchBrowseArtists(48);
+      const featured = firstClassifiedFeatured();
       expect(artists.length).toBeGreaterThan(0);
-      expect(artists.some((a) => a.name === "Noonday Sun")).toBe(true);
+      expect(artists.some((a) => a.name === featured.artistName)).toBe(true);
       expect(artists.every((a) => a.id && a.name)).toBe(true);
     });
 
@@ -854,8 +967,9 @@ describe("artist & album pages", () => {
       mocks.prisma.cachedTrack.findMany.mockRejectedValue(new Error("no database"));
 
       const albums = await fetchBrowseAlbums(48);
+      const featured = firstClassifiedFeatured();
       expect(albums.length).toBeGreaterThan(0);
-      expect(albums.some((a) => a.id === "376182")).toBe(true);
+      expect(albums.some((a) => a.id === featured.albumId)).toBe(true);
     });
 
     it("aggregateArtistsFromTracks dedupes by artist id and counts tracks + albums", () => {

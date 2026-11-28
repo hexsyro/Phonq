@@ -916,21 +916,45 @@ export async function fetchTrendingPhonk(limit = 24): Promise<Track[]> {
   }
 }
 
+/** Fisher-Yates copy. Fresh drops are a randomized sample of the newest pool,
+ * including any YouTube fill rows, so the same tracks don't always appear in
+ * the same provider-ordered positions. */
+function shuffleTracks<T extends Track>(tracks: T[]): T[] {
+  const out = [...tracks];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 export async function fetchFreshDrops(limit = 24): Promise<Track[]> {
+  if (limit <= 0) return [];
+  // Build a wider newest-first pool than the visible page so the shuffle has
+  // variety. `fillCatalogGaps` keeps the ccMixter/live rescue behavior; the
+  // explicit YouTube read below guarantees cached YouTube tracks are mixed in
+  // rather than appended only when Jamendo comes up short.
+  const poolSize = Math.min(Math.max(limit * 3, limit + 12), 100);
+  const finish = async (pool: Track[]): Promise<Track[]> => {
+    const filled = await fillCatalogGaps(curatedTracks(pool, {}), { limit: poolSize });
+    const youtube = await fetchGeneralYouTubeFill(Math.max(4, Math.ceil(limit / 2)));
+    return shuffleTracks(dedupeTracks([...filled, ...youtube])).slice(0, limit);
+  };
+
   if (await catalogFresh()) {
-    const cached = await queryDbTracks({ limit, order: "dateadded_desc", phonkOnly: true });
-    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
+    const cached = await queryDbTracks({ limit: poolSize, order: "dateadded_desc", phonkOnly: true });
+    if (cached && cached.length > 0) return finish(cached);
   }
   try {
-    const tracks = await jamendo.fetchFreshDrops(Math.min(limit * 4, 100));
+    const tracks = await jamendo.fetchFreshDrops(poolSize);
     await cacheTracks(tracks);
     await writeSuccessStatus();
-    return fillCatalogGaps(curatedTracks(tracks, {}).slice(0, limit), { limit });
+    return finish(tracks);
   } catch (err) {
     await writeFailureStatus(err);
-    const cached = await queryDbTracks({ limit, order: "dateadded_desc", phonkOnly: true });
-    if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
-    return fillCatalogGaps(await queryStaticTracks({ limit, order: "dateadded_desc", phonkOnly: true }), { limit });
+    const cached = await queryDbTracks({ limit: poolSize, order: "dateadded_desc", phonkOnly: true });
+    if (cached && cached.length > 0) return finish(cached);
+    return finish(await queryStaticTracks({ limit: poolSize, order: "dateadded_desc", phonkOnly: true }));
   }
 }
 

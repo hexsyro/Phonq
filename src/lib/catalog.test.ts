@@ -245,6 +245,86 @@ describe("catalog fallback ladder", () => {
     expect(result[0].id).toBe("100");
   });
 
+  it("shuffles fresh drops together with cached YouTube tracks", async () => {
+    const fresh = [
+      { ...liveTracks[0], id: "f1", name: "Phonk One" },
+      { ...liveTracks[0], id: "f2", name: "Phonk Two" },
+      { ...liveTracks[0], id: "f3", name: "Phonk Three" },
+    ];
+    vi.mocked(jamendo.fetchFreshDrops).mockResolvedValue(fresh);
+    mocks.youtube.fetchCachedGeneralVideos.mockResolvedValueOnce([
+      {
+        videoId: "ytfresh",
+        title: "Brazilian Funk Phonk Banger",
+        artistName: "MC Fresh",
+        duration: 180,
+        thumbnail: null,
+        channelId: "c1",
+        channelTitle: "MC Fresh - Topic",
+        embeddable: true,
+        subgenre: "brazilian",
+        source: "search",
+      },
+    ]);
+
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const result = await fetchFreshDrops(4);
+      // YouTube rows are part of the same shuffled pool, not a fixed tail.
+      expect(result.map((t) => t.id)).toEqual(["f2", "f3", "yt:ytfresh", "f1"]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("mixes cached YouTube tracks into fresh drops even when the API is down", async () => {
+    vi.mocked(jamendo.fetchFreshDrops).mockRejectedValue(new Error("network down"));
+    mocks.prisma.cachedTrack.findMany.mockResolvedValue([
+      {
+        id: "50",
+        name: "Cached Phonk Track",
+        duration: 100,
+        artistId: "2",
+        artistName: "Artist Two",
+        albumId: "2",
+        albumName: "Album Two",
+        audioUrl: "https://cdn.example/50.mp3",
+        downloadUrl: null,
+        image: null,
+        imageSmall: null,
+        licenseName: "CC BY-NC",
+        genre: "phonk",
+        bpm: null,
+        speed: null,
+        vocalInstrumental: null,
+        tags: "phonk cached",
+        popularityWeek: 10,
+        popularityTotal: 100,
+        listensTotal: 500,
+        downloadsTotal: 50,
+        releaseDate: null,
+        audioDownloadAllowed: false,
+      },
+    ]);
+    mocks.youtube.fetchCachedGeneralVideos.mockResolvedValueOnce([
+      {
+        videoId: "ytcached",
+        title: "Brazilian Funk Phonk Banger",
+        artistName: "MC Fresh",
+        duration: 180,
+        thumbnail: null,
+        channelId: "c1",
+        channelTitle: "MC Fresh - Topic",
+        embeddable: true,
+        subgenre: "brazilian",
+        source: "search",
+      },
+    ]);
+
+    const result = await fetchFreshDrops(2);
+    expect(new Set(result.map((t) => t.id))).toEqual(new Set(["50", "yt:ytcached"]));
+  });
+
   it("curates search results to a single phonk subgenre", async () => {
     vi.mocked(jamendo.searchTracks).mockResolvedValue([
       { ...liveTracks[0], id: "200", name: "Drift Phonk Banger", tags: ["drift", "phonk"], bpm: 145 },

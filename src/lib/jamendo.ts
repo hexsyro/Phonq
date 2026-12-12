@@ -177,6 +177,9 @@ export interface Radio {
 
 export const JAMENDO_BASE_URL = "https://api.jamendo.com/v3.0";
 const CACHE_TTL_MS = 10 * 60 * 1000;
+/** Cap any single upstream request so a blackholed connection can't eat the
+ * whole Vercel task budget (mirrors the ccmixter client's guard). */
+const FETCH_TIMEOUT_MS = 8_000;
 
 type CacheEntry = { expiresAt: number; data: unknown };
 
@@ -233,6 +236,7 @@ async function get<T>(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
   } catch (err) {
     throw new Error(`Network error contacting Jamendo: ${err instanceof Error ? err.message : String(err)}`);

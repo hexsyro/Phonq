@@ -938,10 +938,14 @@ export async function fetchGenreVideos(
         source: "search",
       };
       found.push(track);
-      await persistSong(track, channelQuality(track.channelTitle));
       if (found.length >= limit) break;
     }
   }
+
+  // Persist all winners in parallel: each upsert is independent and
+  // best-effort, and the first claimant of a genre's once-a-day live fill
+  // shouldn't pay N sequential DB round trips.
+  await Promise.all(found.map((t) => persistSong(t, channelQuality(t.channelTitle))));
 
   return found.slice(0, limit);
 }
@@ -1010,9 +1014,12 @@ export async function fetchQueryVideos(query: string, limit = 12, subgenre?: str
       source: "search",
     };
     found.push(track);
-    await persistSong(track, channelQuality(track.channelTitle));
     if (found.length >= limit) break;
    }
+
+  // Persist all winners in parallel (see `fetchGenreVideos`): the first
+  // claimant of a query's once-a-day live fill pays one round trip, not N.
+  await Promise.all(found.map((t) => persistSong(t, channelQuality(t.channelTitle))));
 
   return found;
 }

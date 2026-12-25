@@ -43,6 +43,10 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
   }
 
   const downloadHref = trackDownloadHref(track);
+  // Compact strips render small — serve the 120px cover instead of the 500px
+  // one (YouTube tracks set both to the same thumbnail, so this is a no-op
+  // there) and cut initial-load bandwidth on the home page.
+  const coverSrc = compact ? track.imageSmall ?? track.image : track.image;
 
   return (
     <div
@@ -53,9 +57,9 @@ export function TrackCard({ track, queue, index = 0, liked = false, compact = fa
       )}
     >
       <div className={cn("relative aspect-square overflow-hidden rounded-lg bg-muted", isNowPlaying && "animate-breathe")}>
-        {track.image ? (
+        {coverSrc ? (
           <Image
-            src={track.image}
+            src={coverSrc}
             alt={`${track.name} cover`}
             fill
             sizes="(min-width: 1280px) 240px, (min-width: 1024px) 200px, (min-width: 640px) 180px, 88vw"

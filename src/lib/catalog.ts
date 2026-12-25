@@ -20,7 +20,7 @@ import "server-only";
  * var names.
  */
 
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type { Album, Artist, Radio, Track, TracksParams } from "@/lib/jamendo";
 import * as jamendo from "@/lib/jamendo";
 import { prisma } from "@/lib/prisma";
@@ -298,16 +298,63 @@ async function cacheTracks(tracks: Track[]): Promise<void> {
   }));
 
   try {
-    // Upsert per row so the cache refreshes popularity/licensing over time.
-    // Throttled per-id (5 min) by `freshCacheIds`, so this stays cheap.
-    await prisma.$transaction(
-      rows.map((row) =>
-        prisma.cachedTrack.upsert({
-          where: { id: row.id },
-          update: row,
-          create: row,
-        }),
+    // Bulk upsert: one `INSERT ... ON CONFLICT` round trip instead of up to 100
+    // individual upsert queries, so a cold live fetch doesn't pay ~100
+    // sequential DB hops before the page can render. `cachedAt` is only set on
+    // insert (DB default), so existing rows keep their first-seen timestamp;
+    // per-id refresh stays throttled 5 min upstream by `freshCacheIds`.
+    const rowValues = Prisma.join(
+      rows.map(
+        (row) =>
+          Prisma.sql`(
+            ${row.id}, ${row.name}, ${row.duration}, ${row.artistId}, ${row.artistName},
+            ${row.albumId}, ${row.albumName}, ${row.audioUrl}, ${row.downloadUrl},
+            ${row.image}, ${row.imageSmall}, ${row.licenseName}, ${row.licenseUrl},
+            ${row.sourceUrl}, ${row.genre}, ${row.bpm}, ${row.speed},
+            ${row.vocalInstrumental}, ${row.tags}, ${row.popularityWeek},
+            ${row.popularityTotal}, ${row.listensTotal}, ${row.downloadsTotal},
+            ${row.releaseDate}, ${row.audioDownloadAllowed}, ${row.source}, ${row.videoId}
+          )`,
       ),
+    );
+    await prisma.$executeRaw(
+      Prisma.sql`
+        INSERT INTO "cached_tracks" (
+          "id", "name", "duration", "artistId", "artistName", "albumId", "albumName",
+          "audioUrl", "downloadUrl", "image", "imageSmall", "licenseName",
+          "licenseUrl", "sourceUrl", "genre", "bpm", "speed", "vocalInstrumental",
+          "tags", "popularityWeek", "popularityTotal", "listensTotal",
+          "downloadsTotal", "releaseDate", "audioDownloadAllowed", "source", "videoId"
+        )
+        VALUES ${rowValues}
+        ON CONFLICT ("id") DO UPDATE SET
+          "name" = EXCLUDED."name",
+          "duration" = EXCLUDED."duration",
+          "artistId" = EXCLUDED."artistId",
+          "artistName" = EXCLUDED."artistName",
+          "albumId" = EXCLUDED."albumId",
+          "albumName" = EXCLUDED."albumName",
+          "audioUrl" = EXCLUDED."audioUrl",
+          "downloadUrl" = EXCLUDED."downloadUrl",
+          "image" = EXCLUDED."image",
+          "imageSmall" = EXCLUDED."imageSmall",
+          "licenseName" = EXCLUDED."licenseName",
+          "licenseUrl" = EXCLUDED."licenseUrl",
+          "sourceUrl" = EXCLUDED."sourceUrl",
+          "genre" = EXCLUDED."genre",
+          "bpm" = EXCLUDED."bpm",
+          "speed" = EXCLUDED."speed",
+          "vocalInstrumental" = EXCLUDED."vocalInstrumental",
+          "tags" = EXCLUDED."tags",
+          "popularityWeek" = EXCLUDED."popularityWeek",
+          "popularityTotal" = EXCLUDED."popularityTotal",
+          "listensTotal" = EXCLUDED."listensTotal",
+          "downloadsTotal" = EXCLUDED."downloadsTotal",
+          "releaseDate" = EXCLUDED."releaseDate",
+          "audioDownloadAllowed" = EXCLUDED."audioDownloadAllowed",
+          "source" = EXCLUDED."source",
+          "videoId" = EXCLUDED."videoId"
+      `,
     );
   } catch {
     /* no database — caching is best-effort */
@@ -632,21 +679,42 @@ async function fetchCuratedCandidates(
   desired: number,
 ): Promise<Track[]> {
   const candidates: Track[] = [];
-  let offset = 0;
-  while (candidates.length < desired) {
-    const batch = await jamendo.fetchTracks({
+  const PAGE_SIZE = 100;
+  const fetchPage = (offset: number) =>
+    jamendo.fetchTracks({
       search: params.search,
       tags: params.tags,
       boost: params.boost,
       order: params.order,
-      limit: 100,
+      limit: PAGE_SIZE,
       offset,
     });
-    if (batch.length === 0) break;
+  /** Cache + curate one page; returns whether upstream has more pages. */
+  const ingest = async (batch: Track[]): Promise<boolean> => {
+    if (batch.length === 0) return false;
     await cacheTracks(batch);
     candidates.push(...curatedTracks(batch, { subgenre: params.subgenre }));
-    if (batch.length < 100) break;
-    offset += 100;
+    return batch.length === PAGE_SIZE;
+  };
+
+  // Offset paging over a nearly-static, popularity-ordered catalog is stable,
+  // so the pages we expect to need can be fetched in parallel instead of N
+  // sequential fetch+cache rounds (a 360-track browse used to be 4).
+  const pageCount = Math.max(1, Math.ceil(desired / PAGE_SIZE));
+  const batches = await Promise.all(Array.from({ length: pageCount }, (_, i) => fetchPage(i * PAGE_SIZE)));
+  let more = true;
+  for (const batch of batches) {
+    if (candidates.length >= desired) break;
+    more = await ingest(batch);
+    if (!more) break;
+  }
+  // Curation dropped too many rows to reach `desired` — keep paging
+  // sequentially until we catch up or upstream runs out.
+  let offset = pageCount * PAGE_SIZE;
+  while (more && candidates.length < desired) {
+    more = await ingest(await fetchPage(offset));
+    if (!more) break;
+    offset += PAGE_SIZE;
   }
   return candidates;
 }
@@ -969,16 +1037,43 @@ function shuffleTracks<T extends Track>(tracks: T[]): T[] {
   return out;
 }
 
-export async function fetchFreshDrops(limit = 24): Promise<Track[]> {
-  if (limit <= 0) return [];
+/**
+ * In-flight coalescing: the home page renders two islands (the "Fresh drops"
+ * strip and the personalized pool) that both want the same newest tracks.
+ * While one request's fetch + fill chain is running, concurrent callers share
+ * its result instead of re-running the whole chain (the underlying Jamendo
+ * fetch is coalesced too, but the gap-fill work is what this saves).
+ */
+const globalForFreshDrops = globalThis as unknown as {
+  __phonqFreshDropsInFlight?: Map<number, Promise<Track[]>>;
+};
+
+export function fetchFreshDrops(limit = 24): Promise<Track[]> {
+  if (limit <= 0) return Promise.resolve([]);
+  const inFlight = globalForFreshDrops.__phonqFreshDropsInFlight ?? new Map<number, Promise<Track[]>>();
+  globalForFreshDrops.__phonqFreshDropsInFlight = inFlight;
+  const existing = inFlight.get(limit);
+  if (existing) return existing;
+  const done = fetchFreshDropsInner(limit).finally(() => {
+    inFlight.delete(limit);
+  });
+  inFlight.set(limit, done);
+  return done;
+}
+
+async function fetchFreshDropsInner(limit: number): Promise<Track[]> {
   // Build a wider newest-first pool than the visible page so the shuffle has
   // variety. `fillCatalogGaps` keeps the ccMixter/live rescue behavior; the
   // explicit YouTube read below guarantees cached YouTube tracks are mixed in
   // rather than appended only when Jamendo comes up short.
   const poolSize = Math.min(Math.max(limit * 3, limit + 12), 100);
   const finish = async (pool: Track[]): Promise<Track[]> => {
-    const filled = await fillCatalogGaps(curatedTracks(pool, {}), { limit: poolSize });
-    const youtube = await fetchGeneralYouTubeFill(Math.max(4, Math.ceil(limit / 2)));
+    // The gap fill and the general YouTube mix are independent — run them in
+    // parallel so the strip waits on the slowest one, not on their sum.
+    const [filled, youtube] = await Promise.all([
+      fillCatalogGaps(curatedTracks(pool, {}), { limit: poolSize }),
+      fetchGeneralYouTubeFill(Math.max(4, Math.ceil(limit / 2))),
+    ]);
     return shuffleTracks(dedupeTracks([...filled, ...youtube])).slice(0, limit);
   };
 

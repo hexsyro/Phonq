@@ -56,6 +56,8 @@ const mocks = vi.hoisted(() => ({
       await Promise.all((ops as (() => Promise<unknown>)[]).map((op) => op()));
       return [];
     }),
+    // cacheTracks writes one bulk `INSERT ... ON CONFLICT` round trip.
+    $executeRaw: vi.fn().mockResolvedValue(0),
   },
 }));
 
@@ -84,7 +86,18 @@ beforeEach(() => {
   // catalogFresh() memoizes its status-row read across CATALOG_FRESH_TTL_MS —
   // clear it so each test controls the catalogStatus mock it sets up.
   (globalThis as unknown as { __phonqFreshMemo?: unknown }).__phonqFreshMemo = undefined;
+  // fetchFreshDrops() coalesces in-flight calls by limit — clear it so each
+  // test starts a fresh chain instead of reusing the previous one.
+  (globalThis as unknown as { __phonqFreshDropsInFlight?: unknown }).__phonqFreshDropsInFlight = undefined;
 });
+
+/** Flatten a recorded `$executeRaw` call (a Prisma `Sql` value) to text + bindings. */
+function rawCalls(): Array<{ text: string; values: unknown[] }> {
+  return (mocks.prisma.$executeRaw.mock.calls as unknown as Array<[unknown]>).map((call) => {
+    const sql = call[0] as { sql?: string; values?: unknown[] } | undefined;
+    return { text: sql?.sql ?? String(call[0]), values: sql?.values ?? [] };
+  });
+}
 
 const liveTracks = [
   {
@@ -137,7 +150,7 @@ describe("catalog fallback ladder", () => {
     vi.mocked(jamendo.fetchFreshDrops).mockResolvedValue(liveTracks);
     const result = await fetchFreshDrops(1);
     expect(result).toEqual(liveTracks);
-    expect(mocks.prisma.cachedTrack.upsert).toHaveBeenCalled();
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalled();
   });
 
   it("serves cached tracks from the database when the API is down", async () => {
@@ -538,11 +551,11 @@ describe("ccMixter fallback", () => {
 
     await fetchTracks({ ids: [ccTrack.id], limit: 1 });
 
-    expect(mocks.prisma.cachedTrack.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({ id: ccTrack.id, source: "ccmixter" }),
-      }),
-    );
+    const writes = rawCalls();
+    expect(writes.length).toBeGreaterThan(0);
+    const write = writes[writes.length - 1];
+    expect(write.text).toContain('INSERT INTO "cached_tracks"');
+    expect(write.values).toContain("ccmixter");
 
     mocks.prisma.catalogStatus.findUnique.mockResolvedValue({ lastSuccess: new Date() });
     // ...and clear the catalogFresh() memo so this re-mocked row is actually
@@ -656,7 +669,7 @@ describe("ccMixter fallback", () => {
     const tracks = await fetchTracks({ ids: ["saved-pop"], limit: 1 });
 
     expect(tracks.map((t) => t.id)).toEqual(["saved-pop"]);
-    expect(mocks.prisma.cachedTrack.upsert).not.toHaveBeenCalled();
+    expect(mocks.prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });
 
@@ -822,7 +835,6 @@ describe("artist & album pages", () => {
     mocks.prisma.catalogStatus.findUnique.mockResolvedValue(null);
     mocks.prisma.cachedTrack.findMany.mockResolvedValue([]);
     mocks.prisma.cachedTrack.count.mockResolvedValue(0);
-    mocks.prisma.cachedTrack.upsert.mockResolvedValue({});
     mocks.youtube.fetchCachedSubgenreVideos.mockResolvedValue([]);
     mocks.youtube.fetchGenreVideos.mockResolvedValue([]);
     // Reset the cross-test write-status throttle so writeSuccessStatus isn't skipped.
@@ -878,7 +890,7 @@ describe("artist & album pages", () => {
 
       const tracks = await fetchArtistTracks("1", "DJ Phantom", 10);
       expect(tracks.map((t) => t.id)).toEqual(["t1"]);
-      expect(mocks.prisma.cachedTrack.upsert).toHaveBeenCalled();
+      expect(mocks.prisma.$executeRaw).toHaveBeenCalled();
     });
 
     it("falls back to a by-name DB cache query when the artistName is provided and live is down", async () => {

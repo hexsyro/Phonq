@@ -6,7 +6,7 @@ import {
   fetchTrendingPhonk,
   fetchTracksByIds,
 } from "@/lib/catalog";
-import { getSubgenre, PHONK_SUBGENRES } from "@/lib/phonk-genres";
+import { getSubgenre } from "@/lib/phonk-genres";
 import type { Track } from "@/lib/jamendo";
 import { buildAffinity, rankForYou } from "@/lib/recommendations";
 
@@ -41,15 +41,16 @@ export async function PersonalizedContent({
   listenCount,
   favoriteCount,
 }: PersonalizedProps) {
-  const [trending, fresh, subgenreRows] = await Promise.all([
+  // The per-subgenre strips have their own Suspense islands (see `SubgenreRow`
+  // in page.tsx), so this island must not re-fetch every subgenre: it would
+  // gate the personalized row on the full fan-out and duplicate each strip's
+  // gap-fill chain. Trending + fresh is enough for `rankForYou` — its final
+  // pass fills unconditionally, so a 40-track pool can always produce 12 picks.
+  // Both calls are in-flight coalesced at the catalog layer, so the island and
+  // the "Fresh drops" strip wait on one shared fetch, not two chains.
+  const [trending, fresh] = await Promise.all([
     fetchTrendingPhonk(20).catch(() => []),
     fetchFreshDrops(20).catch(() => []),
-    Promise.all(
-      PHONK_SUBGENRES.map(async (subgenre) => ({
-        subgenre,
-        tracks: (await fetchSubgenreTracks(subgenre.slug, SUBGENRE_STRIP_LIMIT).catch(() => [])) as Track[],
-      })),
-    ),
   ]);
 
   const [fetchedFavorites, fetchedListened] = await Promise.all([
@@ -83,7 +84,7 @@ export async function PersonalizedContent({
     ? await fetchTracks({ tags: [topTag], limit: SUBGENRE_STRIP_LIMIT, boost: "popularity_week" }).catch(() => [])
     : [];
 
-  const forYouCandidates = [...trending, ...fresh, ...subgenreRows.flatMap((row) => row.tracks)];
+  const forYouCandidates = [...trending, ...fresh];
   const forYou = rankForYou(profile, forYouCandidates, 12);
 
   return (

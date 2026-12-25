@@ -183,13 +183,30 @@ const FETCH_TIMEOUT_MS = 8_000;
 
 type CacheEntry = { expiresAt: number; data: unknown };
 
-const globalCache = globalThis as unknown as { __phonqJamendoCache?: Map<string, CacheEntry> };
+const globalCache = globalThis as unknown as {
+  __phonqJamendoCache?: Map<string, CacheEntry>;
+  __phonqJamendoInFlight?: Map<string, Promise<unknown>>;
+};
 
 function getCache(): Map<string, CacheEntry> {
   if (!globalCache.__phonqJamendoCache) {
     globalCache.__phonqJamendoCache = new Map();
   }
   return globalCache.__phonqJamendoCache;
+}
+
+/**
+ * Requests currently in flight, keyed by the exact upstream URL. When the
+ * in-memory cache is cold (restart, idle serverless instance) the home page
+ * fires the same fetches from several streaming sections at once — without
+ * this, every one of them would hit Jamendo (and burn free-tier quota) in
+ * parallel. Joiners await the first request instead of issuing their own.
+ */
+function getInFlight(): Map<string, Promise<unknown>> {
+  if (!globalCache.__phonqJamendoInFlight) {
+    globalCache.__phonqJamendoInFlight = new Map();
+  }
+  return globalCache.__phonqJamendoInFlight;
 }
 
 interface ApiResponse<T> {
@@ -229,36 +246,55 @@ async function get<T>(
     if (entry && entry.expiresAt > Date.now()) {
       return entry.data as T;
     }
+    const inFlight = getInFlight().get(cacheKey);
+    if (inFlight) {
+      // A concurrent caller is already fetching this exact URL — ride on it.
+      return (await inFlight) as T;
+    }
   }
 
-  let res: Response;
+  const request = async (): Promise<T> => {
+    let res: Response;
+    try {
+      res = await fetch(url.toString(), {
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new Error(`Network error contacting Jamendo: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    if (!res.ok) {
+      throw new Error(`Jamendo API returned ${res.status} for ${method}`);
+    }
+
+    const body = (await res.json()) as ApiResponse<T>;
+    if (body.headers.status !== "success") {
+      throw new Error(body.headers.error_message ?? `Jamendo API error (code ${body.headers.code})`);
+    }
+
+    if (shouldCache) {
+      getCache().set(cacheKey, {
+        expiresAt: Date.now() + (opts?.ttlMs ?? CACHE_TTL_MS),
+        data: body.results,
+      });
+    }
+
+    return body.results;
+  };
+
+  if (!shouldCache) return request();
+
+  const pending: Promise<unknown> = request();
+  getInFlight().set(cacheKey, pending);
   try {
-    res = await fetch(url.toString(), {
-      cache: "no-store",
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-  } catch (err) {
-    throw new Error(`Network error contacting Jamendo: ${err instanceof Error ? err.message : String(err)}`);
+    return (await pending) as T;
+  } finally {
+    // Settled (success or failure): release the key so a later caller can
+    // retry or serve the cache entry written on success.
+    getInFlight().delete(cacheKey);
   }
-
-  if (!res.ok) {
-    throw new Error(`Jamendo API returned ${res.status} for ${method}`);
-  }
-
-  const body = (await res.json()) as ApiResponse<T>;
-  if (body.headers.status !== "success") {
-    throw new Error(body.headers.error_message ?? `Jamendo API error (code ${body.headers.code})`);
-  }
-
-  if (shouldCache) {
-    getCache().set(cacheKey, {
-      expiresAt: Date.now() + (opts?.ttlMs ?? CACHE_TTL_MS),
-      data: body.results,
-    });
-  }
-
-  return body.results;
 }
 
 function toNumber(value: unknown): number {

@@ -44,6 +44,14 @@ export interface CatalogStatusShape {
 const CACHE_WRITE_TTL_MS = 5 * 60 * 1000;
 const STATUS_THROTTLE_MS = 60 * 1000;
 const DEGRADED_WINDOW_MS = 10 * 60 * 1000;
+/**
+ * How long the `catalogFresh()` answer is reused. A single page render calls
+ * it from many catalog functions at once (home = trending + fresh + every
+ * subgenre row + radios), so without the memo each one would issue its own
+ * status-row read. 30s is far below the 15-min freshness window this gates,
+ * so a stale answer can only cost the next check one missed DB read.
+ */
+const CATALOG_FRESH_TTL_MS = 30 * 1000;
 
 /**
  * How long the Postgres catalog cache is considered "verified fresh" after the
@@ -59,23 +67,30 @@ const globalForCatalog = globalThis as unknown as {
   __phonqCacheWrites?: Map<string, number>;
   __phonqStatusAt?: number;
   __phonqDegradedUntil?: number;
+  __phonqFreshMemo?: { at: number; fresh: boolean };
 };
 
 /**
  * Returns true when the catalog was verified live recently enough that the
- * persisted Postgres snapshot can serve reads. Cheap: a single indexed row read.
+ * persisted Postgres snapshot can serve reads. Cheap: a single indexed row
+ * read, reused for CATALOG_FRESH_TTL_MS so parallel catalog calls in one
+ * page render share a single status-row read.
  */
 async function catalogFresh(): Promise<boolean> {
+  const memo = globalForCatalog.__phonqFreshMemo;
+  if (memo && Date.now() - memo.at < CATALOG_FRESH_TTL_MS) return memo.fresh;
+  let fresh = false;
   try {
     const row = await prisma.catalogStatus.findUnique({
       where: { id: 1 },
       select: { lastSuccess: true },
     });
-    if (!row?.lastSuccess) return false;
-    return Date.now() - row.lastSuccess.getTime() < DB_FRESH_MS;
+    if (row?.lastSuccess) fresh = Date.now() - row.lastSuccess.getTime() < DB_FRESH_MS;
   } catch {
-    return false;
+    /* no database */
   }
+  globalForCatalog.__phonqFreshMemo = { at: Date.now(), fresh };
+  return fresh;
 }
 
 /* ------------------------------------------------------------------ */
@@ -735,6 +750,25 @@ export async function fetchTracks(params: TracksParams = {}): Promise<Track[]> {
   };
   try {
     if (byId) {
+      const ids = opts.ids!;
+      // Cache-first: when the catalog was verified live recently, serve the
+      // saved tracks straight from the Postgres snapshot — favorites,
+      // history and queue restoration become free DB reads instead of
+      // upstream calls (this is what makes the home "From your library"
+      // section fast). Only ids missing from the cache go live and are
+      // cached on the way back.
+      if (await catalogFresh()) {
+        const cached = await queryDbTracks({ ids, limit: ids.length });
+        if (cached) {
+          const found = new Set(cached.map((track) => track.id));
+          const missing = ids.filter((id) => !found.has(id));
+          if (missing.length === 0) return cached;
+          const live = await jamendo.fetchTracks({ ids: missing, limit: missing.length });
+          await cacheTracks(live.filter((track) => classifyTrack(track) != null));
+          await writeSuccessStatus();
+          return [...cached, ...live];
+        }
+      }
       const tracks = await jamendo.fetchTracks({ ids: opts.ids, limit: opts.limit });
       // A saved track must always resolve, but its metadata must not poison the
       // shared discovery cache when it doesn't pass the phonk gate.
@@ -835,12 +869,19 @@ export async function fetchTracksByIds(ids: string[]): Promise<Track[]> {
   const jamendoIds = unique.filter((id) => !id.startsWith("yt:") && !id.startsWith("ccm:"));
 
   const byId = new Map<string, Track>();
+  // Chunks are independent — fetch them in parallel instead of sequentially
+  // (long playlists no longer pay N × round-trip latency).
+  const jamendoChunks: string[][] = [];
   for (let i = 0; i < jamendoIds.length; i += 100) {
-    const chunk = jamendoIds.slice(i, i + 100);
-    for (const track of await fetchTracks({ ids: chunk, limit: chunk.length })) {
-      byId.set(track.id, track);
-    }
+    jamendoChunks.push(jamendoIds.slice(i, i + 100));
   }
+  await Promise.all(
+    jamendoChunks.map(async (chunk) => {
+      for (const track of await fetchTracks({ ids: chunk, limit: chunk.length })) {
+        byId.set(track.id, track);
+      }
+    }),
+  );
   if (youtubeIds.length > 0) {
     const videos = await youtube.fetchVideosByIds(youtubeIds.map((id) => id.slice(3)));
     for (const track of videos.map((video) => youtubeToTrack(video, { library: true }))) byId.set(track.id, track);

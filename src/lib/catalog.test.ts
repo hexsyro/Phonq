@@ -81,6 +81,9 @@ beforeEach(() => {
   mocks.ccmixter.fetchCcMixterTracks.mockResolvedValue([]);
   mocks.ccmixter.fetchCcMixterTrackById.mockResolvedValue(null);
   mocks.ccmixter.fetchCcMixterTracksByIds.mockResolvedValue([]);
+  // catalogFresh() memoizes its status-row read across CATALOG_FRESH_TTL_MS —
+  // clear it so each test controls the catalogStatus mock it sets up.
+  (globalThis as unknown as { __phonqFreshMemo?: unknown }).__phonqFreshMemo = undefined;
 });
 
 const liveTracks = [
@@ -542,6 +545,9 @@ describe("ccMixter fallback", () => {
     );
 
     mocks.prisma.catalogStatus.findUnique.mockResolvedValue({ lastSuccess: new Date() });
+    // ...and clear the catalogFresh() memo so this re-mocked row is actually
+    // read (the earlier by-id call memoized a "not fresh" answer).
+    (globalThis as unknown as { __phonqFreshMemo?: unknown }).__phonqFreshMemo = undefined;
     mocks.prisma.cachedTrack.findMany.mockResolvedValue([
       {
         id: ccTrack.id,

@@ -89,6 +89,9 @@ beforeEach(() => {
   // fetchFreshDrops() coalesces in-flight calls by limit — clear it so each
   // test starts a fresh chain instead of reusing the previous one.
   (globalThis as unknown as { __phonqFreshDropsInFlight?: unknown }).__phonqFreshDropsInFlight = undefined;
+  // Settled-result cache (fresh/trending/subgenre) must not leak across tests:
+  // a prior test's cached tracks would shadow this test's fresh mocks.
+  (globalThis as unknown as { __phonqResultCache?: unknown }).__phonqResultCache = undefined;
 });
 
 /** Flatten a recorded `$executeRaw` call (a Prisma `Sql` value) to text + bindings. */
@@ -398,6 +401,49 @@ describe("catalog fallback ladder", () => {
     await fetchTrendingPhonk(5).catch(() => undefined);
     const status = await getCatalogStatus();
     expect(status.provider).toBe("static");
+  });
+});
+
+describe("settled-result memory cache", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Not-fresh so these take the live path and actually call the upstream mock.
+    mocks.prisma.catalogStatus.findUnique.mockResolvedValue(null);
+    mocks.prisma.cachedTrack.findMany.mockResolvedValue([]);
+    mocks.prisma.cachedTrack.count.mockResolvedValue(0);
+    mocks.youtube.fetchCachedSubgenreVideos.mockResolvedValue([]);
+    mocks.youtube.fetchCachedGeneralVideos.mockResolvedValue([]);
+    mocks.youtube.fetchGenreVideos.mockResolvedValue([]);
+    mocks.youtube.fetchQueryVideos.mockResolvedValue([]);
+  });
+
+  it("serves a repeat fetchTrendingPhonk call from memory within the TTL", async () => {
+    vi.mocked(jamendo.fetchTrendingPhonk).mockResolvedValue(liveTracks);
+
+    const first = await fetchTrendingPhonk(10);
+    expect(jamendo.fetchTrendingPhonk).toHaveBeenCalledTimes(1);
+
+    const second = await fetchTrendingPhonk(10);
+    expect(jamendo.fetchTrendingPhonk).toHaveBeenCalledTimes(1); // cache hit
+    expect(second).toEqual(first);
+  });
+
+  it("keeps distinct limits on independent cache entries", async () => {
+    vi.mocked(jamendo.fetchTrendingPhonk).mockResolvedValue(liveTracks);
+
+    await fetchTrendingPhonk(10);
+    await fetchTrendingPhonk(5);
+    expect(jamendo.fetchTrendingPhonk).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not re-run the subgenre chain for a repeat call within the TTL", async () => {
+    vi.mocked(jamendo.fetchTracks).mockResolvedValue([]);
+
+    await fetchSubgenreTracks("drift", 12);
+    expect(jamendo.fetchTracks).toHaveBeenCalledTimes(1);
+
+    await fetchSubgenreTracks("drift", 12);
+    expect(jamendo.fetchTracks).toHaveBeenCalledTimes(1); // cache hit
   });
 });
 

@@ -54,6 +54,16 @@ const DEGRADED_WINDOW_MS = 10 * 60 * 1000;
 const CATALOG_FRESH_TTL_MS = 30 * 1000;
 
 /**
+ * How long a settled home-page fetch chain (fresh drops / trending / a
+ * subgenre row) is reused from memory. The home page renders several
+ * islands that want the same data, and a refresh seconds later would
+ * otherwise re-run the whole fetch + gap-fill chain. 30s is far below the
+ * 15-min DB freshness window, so a stale answer only costs at most one
+ * missed live refresh.
+ */
+const RESULT_CACHE_TTL_MS = 30 * 1000;
+
+/**
  * How long the Postgres catalog cache is considered "verified fresh" after the
  * last successful live fetch. While fresh we serve reads straight from the DB
  * snapshot (local, fast) instead of re-hitting the Jamendo API — this is what
@@ -68,6 +78,7 @@ const globalForCatalog = globalThis as unknown as {
   __phonqStatusAt?: number;
   __phonqDegradedUntil?: number;
   __phonqFreshMemo?: { at: number; fresh: boolean };
+  __phonqResultCache?: Map<string, { at: number; tracks: Track[] }>;
 };
 
 /**
@@ -91,6 +102,41 @@ async function catalogFresh(): Promise<boolean> {
   }
   globalForCatalog.__phonqFreshMemo = { at: Date.now(), fresh };
   return fresh;
+}
+
+/* ------------------------------------------------------------------ */
+/* Settled-result memory cache (short-TTL reuse of fetch chains)      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Read a settled fetch result if it was produced within RESULT_CACHE_TTL_MS.
+ * Returns null on a miss so the caller re-runs the chain.
+ */
+function readResultCache(key: string): Track[] | null {
+  const cache = globalForCatalog.__phonqResultCache;
+  if (!cache) return null;
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at > RESULT_CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.tracks;
+}
+
+/** Store a settled fetch result for short-TTL reuse by near-duplicate calls. */
+function writeResultCache(key: string, tracks: Track[]): void {
+  let cache = globalForCatalog.__phonqResultCache;
+  if (!cache) {
+    cache = new Map();
+    globalForCatalog.__phonqResultCache = cache;
+  }
+  if (cache.size >= 256) {
+    // Bound memory in long-running processes: drop the oldest half first.
+    const entries = [...cache.entries()].sort((a, b) => a[1].at - b[1].at);
+    for (const [drop] of entries.slice(0, 128)) cache.delete(drop);
+  }
+  cache.set(key, { at: Date.now(), tracks });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1008,6 +1054,16 @@ export async function fetchRadios(): Promise<Radio[]> {
 }
 
 export async function fetchTrendingPhonk(limit = 24): Promise<Track[]> {
+  if (limit <= 0) return [];
+  const cacheKey = `trend:${limit}`;
+  const cached = readResultCache(cacheKey);
+  if (cached) return cached;
+  const tracks = await fetchTrendingPhonkInner(limit);
+  writeResultCache(cacheKey, tracks);
+  return tracks;
+}
+
+async function fetchTrendingPhonkInner(limit: number): Promise<Track[]> {
   if (await catalogFresh()) {
     const cached = await queryDbTracks({ limit, phonkOnly: true });
     if (cached && cached.length > 0) return fillCatalogGaps(cached, { limit });
@@ -1038,11 +1094,16 @@ function shuffleTracks<T extends Track>(tracks: T[]): T[] {
 }
 
 /**
- * In-flight coalescing: the home page renders two islands (the "Fresh drops"
- * strip and the personalized pool) that both want the same newest tracks.
- * While one request's fetch + fill chain is running, concurrent callers share
- * its result instead of re-running the whole chain (the underlying Jamendo
- * fetch is coalesced too, but the gap-fill work is what this saves).
+ * Two-layer reuse for the home page's "Fresh drops" fetch, which two islands
+ * (the strip and the personalized pool) both want:
+ *
+ *   1. Result cache — a settled result is served from memory for
+ *      RESULT_CACHE_TTL_MS, so a refresh seconds later (or the second island's
+ *      own request) skips the whole fetch + gap-fill chain.
+ *   2. In-flight coalescing — while a chain is still running, concurrent
+ *      callers share its promise instead of re-running it (the underlying
+ *      Jamendo fetch is coalesced too, but the gap-fill work is what this
+ *      saves).
  */
 const globalForFreshDrops = globalThis as unknown as {
   __phonqFreshDropsInFlight?: Map<number, Promise<Track[]>>;
@@ -1050,13 +1111,21 @@ const globalForFreshDrops = globalThis as unknown as {
 
 export function fetchFreshDrops(limit = 24): Promise<Track[]> {
   if (limit <= 0) return Promise.resolve([]);
+  const cacheKey = `fresh:${limit}`;
+  const cached = readResultCache(cacheKey);
+  if (cached) return Promise.resolve(cached);
   const inFlight = globalForFreshDrops.__phonqFreshDropsInFlight ?? new Map<number, Promise<Track[]>>();
   globalForFreshDrops.__phonqFreshDropsInFlight = inFlight;
   const existing = inFlight.get(limit);
   if (existing) return existing;
-  const done = fetchFreshDropsInner(limit).finally(() => {
-    inFlight.delete(limit);
-  });
+  const done = fetchFreshDropsInner(limit)
+    .then((tracks) => {
+      writeResultCache(cacheKey, tracks);
+      return tracks;
+    })
+    .finally(() => {
+      inFlight.delete(limit);
+    });
   inFlight.set(limit, done);
   return done;
 }
@@ -1141,6 +1210,16 @@ export async function searchTracks(query: string, limit = 30, subgenre?: string)
 /** Tracks for a single phonk subgenre page. Returns [] for an unknown slug. */
 export async function fetchSubgenreTracks(slug: string, limit = 24): Promise<Track[]> {
   if (!getSubgenre(slug)) return [];
+  if (limit <= 0) return [];
+  const cacheKey = `sub:${slug}:${limit}`;
+  const cached = readResultCache(cacheKey);
+  if (cached) return cached;
+  const tracks = await fetchSubgenreTracksInner(slug, limit);
+  writeResultCache(cacheKey, tracks);
+  return tracks;
+}
+
+async function fetchSubgenreTracksInner(slug: string, limit: number): Promise<Track[]> {
   const jamendoTracks = await fetchTracks({ subgenre: slug, limit, boost: "popularity_week" });
   // Genre-gap fill: when Jamendo's CC catalog is thin for this subgenre (e.g.
   // Brazilian funk), top up the page from the cached YouTube seed (free reads —
